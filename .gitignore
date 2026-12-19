@@ -1,0 +1,6 @@
+build/
+*.keystore
+keystore-password.txt
+tools/*.jar
+.gradle/
+local.properties

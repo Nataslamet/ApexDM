@@ -1,0 +1,183 @@
+# BUILD-RESULT — ApexDM v1.0
+
+- **Selesai:** 2026-12-19 18:23 WIB (build bersih terakhir; build pertama 18:20 WIB)
+- **APK:** `ApexDM-v1.0.apk` — **710.466 byte (±694 KB)**, universal (tanpa native lib)
+- **SHA-256:** `37eb60a2e592231ff6da1fc1f48bc28347a0bfc944420ba55c60d77ff1471ec6`
+- **Package/versi:** `com.apexdm.app`, versionName 1.0, versionCode 1,
+  minSdk 29, targetSdk 34, label "ApexDM", launchable `MainActivity`
+- **Izin persis:** `INTERNET`, `ACCESS_NETWORK_STATE`, `FOREGROUND_SERVICE`,
+  `FOREGROUND_SERVICE_DATA_SYNC`, `POST_NOTIFICATIONS`.
+  Tanpa `REQUEST_INSTALL_PACKAGES`, tanpa `MANAGE_EXTERNAL_STORAGE`,
+  tanpa kamera/lokasi/kontak.
+- **Signing:** keystore khusus ApexDM (`apexdm-release.keystore`) di folder
+  proyek, password di file terpisah chmod 600 (tidak dicatat di sini).
+  Keystore + password masuk `.gitignore`, **tidak untuk diupload ke GitHub**.
+  Build berikutnya wajib keystore yang sama.
+- **Bahasa/UI:** Kotlin murni (3.764 baris, 9 file), desain Material 3
+  programmatic (komponen M3 digambar sendiri di `Ui.kt`, tanpa AndroidX/
+  Material Components — pohon dependensinya belasan AAR dan menggemukkan APK;
+  hasil akhirnya tampilan M3 sesuai mockup dengan APK jauh di bawah target
+  2–4 MB). Satu-satunya dependensi: kotlin-stdlib 1.9.25 (dipin di `deps.lock`).
+
+## Yang benar-benar masuk v1
+
+Mesin: multi-koneksi 1/2/4/8/16 (chunk = koneksi×4, worker mengambil chunk
+berikutnya), pause/resume persisten (state + segmen di JSON, file `.part`),
+antrean maks. bersamaan bisa diatur (default 2), retry otomatis 5× backoff,
+batas kecepatan global, mode WiFi saja, jadwal malam 00.00–06.00, probe
+(nama/ukuran/tipe/resume → badge "Bisa dilanjut"), checksum SHA-256,
+tempel/clipboard/share/banyak link, cookie+referer+UA per download,
+notifikasi foreground kecepatan/ETA/jeda, simpan ke
+`Download/ApexDM/<kategori>` via MediaStore.
+
+UI: navigasi bawah Beranda/Browser/Download/Selesai/Atur, kartu download
+(ikon tipe, progress, %, ukuran, kecepatan, ETA, badge bisa dilanjut,
+durasi), chip Semua/Mengunduh/Selesai + kategori, cari, urutkan
+(terbaru/nama/ukuran/status), menu per item, detail (ring progress, bar
+potongan, grafik kecepatan, info + SHA-256), tema terang/gelap/sistem,
+4 warna aksen, ikon launcher adaptif (apex + panah unduh, gradien biru-ungu).
+
+Browser: banyak tab + angka tab + pulihkan tab + gandakan/tutup, address/
+search, kembali/maju/muat ulang + progress, tangkap audio/video (sniff
+request + scan JS, tombol melayang + badge, daftar media), cegat download
+file dengan cookie login, adblock host-list bawaan (~120 host) + update
+diam-diam mingguan dari daftar AdAway + whitelist per situs + blokir popup
+tanpa gestur, mode desktop, mode gelap web (injeksi CSS), toggle JavaScript,
+riwayat, bookmark + bookmark semua tab, tekan lama, sumber daya halaman,
+buka aplikasi lain, bagikan/salin, cari di halaman, penyamaran, bersihkan
+data (cache/cookie/riwayat pilihan), link clipboard jadi tab/antrean,
+pengaturan per situs.
+
+Pengaturan: koneksi, bersamaan, batas kecepatan, WiFi/jadwal malam,
+adblock, tangkap media, update filter manual, tema, aksen, cek update
+GitHub (`Nataslamet/ApexDM`, repo belum ada → gagal anggun; APK update
+diunduh ke Download untuk tap-install manual).
+
+## Ditunda / batas jujur
+
+- HLS (.m3u8) terdeteksi dan ditandai, belum bisa diunduh (v1.1).
+- Torrent/magnet, FTP, DRM: tidak didukung.
+- Server tanpa Range: 1 koneksi, resume mengulang dari awal (diberitahukan).
+- Penyamaran memakai cookie WebView bersama; cookie dibersihkan saat keluar.
+- Gradle project disertakan tapi **tidak** dijalankan di VM ini (Gradle tidak
+  bisa jalan di sandbox); yang terbukti adalah `build.sh` manual.
+  Wrapper jar Gradle tidak disertakan (hanya `gradle-wrapper.properties`);
+  di komputer biasa pakai Android Studio / Gradle 8.9 untuk generate wrapper.
+- Belum di-push/upload ke GitHub, repo belum dibuat (tahap setelah tes HP).
+
+## Verifikasi lokal
+
+- `./build.sh` dari bersih sukses (aapt2 compile/link → kotlinc 1.9.25 →
+  d8 → zipalign → apksigner), termasuk rebuild kedua keystore sama.
+- `apksigner verify`: **Verifies**, skema v3 true, 1 signer.
+- `zipalign -c -p 4`: OK.
+- `aapt2 dump badging`: package/versi/label/izin/launchable sesuai;
+  tidak ada baris native-code (universal).
+- Isi APK 25 file; classes.dex 2.220.464 byte (mayoritas kotlin-stdlib).
+
+### Uji mesin di JVM (harness transport HTTP palsu, 29 pass 0 fail)
+
+Java di VM ini tidak bisa membuka TCP (bahkan localhost), jadi `Engine` +
+`Util` diuji melawan `HttpURLConnection` palsu in-process:
+format/ETA/persen, perencanaan chunk (total pas, urut tanpa celah, chunk >
+koneksi), nama file Content-Disposition (`filename*=UTF-8''…`, path Windows)
+dan URL, ekstrak banyak URL, kategori, Content-Range, host adblock
+(subdomain), probe redirect + nama + ukuran + Range terbukti, cookie dan
+referer terbawa, download 8 MB 8 koneksi di-pause di tengah (progres
+parsial tersimpan), resume dengan 3 koneksi putus di awal (retry) sampai
+selesai, **SHA-256 hasil == asli**, fallback tanpa Range 1 koneksi + catatan
+jujur + hash cocok, 404 error jelas, batas kecepatan 1 MB/dtk terbukti
+memperlambat unduhan 2 MB.
+
+### Link file uji publik (terverifikasi hidup 2026-12-19 18:21 WIB)
+
+- `https://proof.ovh.net/files/10Mb.dat` — `Accept-Ranges: bytes`,
+  probe Range menjawab 206. Cocok untuk tes multi-koneksi + pause/resume.
+
+## Belum teruji di HP asli — langkah tes di Galaxy A56
+
+1. Install `ApexDM-v1.0.apk` (izinkan install dari aplikasi pembuka file),
+   izinkan notifikasi saat diminta.
+2. Beranda → tempel `https://proof.ovh.net/files/10Mb.dat` → **Cek & Unduh**:
+   harus tampil ukuran ±10 MB + "Bisa dilanjut (multi-koneksi)".
+3. Saat jalan: jeda di tengah → tutup aplikasi (swipe dari recents) →
+   buka lagi → **Lanjut**: harus meneruskan, bukan mengulang dari 0.
+4. Selesai: file ada di `Download/ApexDM/Lainnya`, detail menampilkan SHA-256.
+5. Browser: buka situs video/file apa pun, putar videonya — tombol unduh
+   melayang harus muncul dengan angka media; ketuk → pilih → masuk antrean.
+6. Browser: klik link file (.zip/.apk) di web — harus dicegat ApexDM,
+   bukan download bawaan. Coba juga tab banyak, mode desktop, adblock.
+7. Share link dari Chrome ke ApexDM — harus langsung masuk antrean.
+
+---
+
+# BUILD-RESULT — ApexDM v1.0.1
+
+- **Selesai:** 2026-12-19 18:42 WIB
+- **APK:** `ApexDM-v1.0.1.apk` — **744.812 byte (±727 KB)**
+- **SHA-256:** `1f51154f6d19d8dfa64e0765df9c00462a9b4ed3d06e4aaddea2420dec1c7475`
+- **Package/versi:** `com.apexdm.app`, versionName 1.0.1, versionCode 2,
+  minSdk 29, targetSdk 34. Izin tidak berubah dari v1.0.
+- **Signing:** keystore yang sama persis dengan v1.0 (digest sertifikat
+  signer identik), jadi install menimpa dan data tersimpan utuh.
+
+## Perbaikan dari umpan balik tes HP (screenshot 18:32 WIB)
+
+1. **Menu browser jadi bottom sheet Material 3** (sebelumnya dialog daftar
+   penuh layar di tengah): muncul dari bawah, sudut atas membulat, drag
+   handle (geser turun untuk tutup), tinggi maks ±70% layar dan bisa
+   di-scroll, latar teredup, ketuk luar untuk tutup. Item ringkas ±52dp
+   dengan ikon outline vektor, dikelompokkan Tab / Halaman / Tautan /
+   Pengaturan situs ini (toggle adblock, tangkap media, desktop, gelap
+   web, JavaScript dengan switch) / Browser. Pola sheet yang sama dipakai
+   di: daftar tab, media tertangkap, sumber daya halaman (+sub-aksi),
+   riwayat/bookmark (+sub-aksi), tekan lama, cari di halaman, link
+   clipboard, pengaturan situs, bersihkan data, menu per item download,
+   urutkan, dan semua pilihan pengaturan.
+2. **Mesin pencari bisa dipilih**: Google (default), DuckDuckGo, Bing,
+   Brave Search, Ecosia, Yandex — di tab Atur → Browser → Mesin pencari
+   dan dari menu browser. Tersimpan persisten; kata kunci di address bar
+   memakai mesin terpilih, URL/domain/IP/localhost dibuka langsung.
+3. **Sheet konfirmasi "Unduh berkas"** gaya 1DM+ versi bottom sheet untuk
+   semua jalur masuk (tempel link, share, buka link file, cegat download
+   browser, media tertangkap, sumber daya halaman, tekan lama; banyak
+   link dikonfirmasi berurutan satu per satu): ikon tipe file + judul,
+   tautan bisa diedit (+cek ulang, salin, bagikan) dengan badge
+   Bisa dilanjut / Tidak bisa dilanjut / N/A, "Simpan sebagai" nama bisa
+   diedit dengan ekstensi terpisah di kanan, ukuran file (manusia + byte
+   persis), penyimpanan bebas/total + persen dari StatFs dengan
+   peringatan (tombol Mulai nonaktif) bila ruang tidak cukup, folder
+   tujuan Download/ApexDM/<kategori> dengan kategori bisa diganti,
+   chip jumlah part 1/2/4/8/16, switch Hanya WiFi / Coba lagi otomatis /
+   Jadwal malam per download (dihormati mesin: gate per item, retry
+   Engine per job), opsi lanjutan buka-tutup berisi File tersembunyi
+   (nama tampil diawali titik via MediaStore). Tombol footer lengket:
+   Batal / Tambah (antre dalam keadaan jeda) / Mulai. Sheet tampil
+   seketika berstatus "memeriksa…", terisi hasil probe; tidak ada angka
+   karangan. Nama pilihan pengguna tidak lagi ditimpa hasil probe ulang.
+
+## Verifikasi lokal
+
+- `./build.sh` bersih sukses; `apksigner verify` Verifies (v3, 1 signer,
+  digest sama dengan v1.0); `zipalign -c -p 4` OK.
+- `aapt2 dump badging`: versionCode 2 / versionName 1.0.1, izin persis
+  sama seperti v1.0, launchable MainActivity, tanpa native-code.
+- Harness JVM lama + tes baru: **46 pass 0 fail** (29 lama termasuk
+  pause/resume hash utuh, ditambah 17 tes mesin pencari: URL keenam
+  mesin + encoding, deteksi domain/subdomain/IP/localhost vs kata kunci).
+
+## Belum teruji di HP asli — langkah tes di Galaxy A56
+
+1. Install `ApexDM-v1.0.1.apk` menimpa v1.0 (data/tab/download lama utuh).
+2. Browser → menu titik tiga: harus bottom sheet dari bawah (bukan dialog
+   tengah), bisa di-scroll, geser handle ke bawah / ketuk luar untuk tutup,
+   toggle situs bekerja.
+3. Atur → Browser → Mesin pencari: ganti ke DuckDuckGo (misalnya), lalu
+   di address bar ketik kata kunci (bukan URL) → hasil pencarian harus
+   dari mesin terpilih; ketik `example.com` → langsung membuka situsnya.
+4. Tempel link file (mis. `https://proof.ovh.net/files/10Mb.dat`) →
+   sheet "Unduh berkas" muncul, ukuran + badge "Bisa dilanjut" terisi,
+   coba edit nama, ganti kategori/part, lalu **Tambah** (masuk jeda) dan
+   ulangi dengan **Mulai** (langsung jalan).
+5. Dari browser: klik link file / ketuk tombol media tertangkap →
+   sheet konfirmasi yang sama harus muncul sebelum download jalan.

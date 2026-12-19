@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.ApexDM" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFF7F8FC</item>
+        <item name="android:statusBarColor">#FFF7F8FC</item>
+        <item name="android:navigationBarColor">#FFFFFFFF</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:colorAccent">#FF0B57D0</item>
+        <item name="android:fontFamily">sans-serif</item>
+    </style>
+    <style name="Theme.ApexDM.Dark" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF111318</item>
+        <item name="android:statusBarColor">#FF111318</item>
+        <item name="android:navigationBarColor">#FF1B1E26</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorAccent">#FFA8C7FA</item>
+        <item name="android:fontFamily">sans-serif</item>
+    </style>
+</resources>
