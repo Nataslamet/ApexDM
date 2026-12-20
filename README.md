@@ -2,7 +2,7 @@
 
 Downloader file besar gaya 1DM+ — versi modern, ringan, dan terbuka.
 Kotlin + desain Material 3, browser bawaan berbasis WebView sistem,
-APK di bawah 1 MB.
+APK sekitar 2 MB (sebagian besar daftar filter iklan).
 
 Dibuat oleh Nata (Nataslamet) bersama Muse.
 
@@ -32,12 +32,41 @@ Dibuat oleh Nata (Nataslamet) bersama Muse.
 - Menu browser berupa bottom sheet Material 3 berkelompok dengan ikon
 - Tangkap audio/video: tombol download melayang + daftar media
 - Klik file langsung dicegat ke mesin download, cookie login kebawa
-- Blokir iklan + popup, whitelist per situs, filter update diam-diam
+- Blokir iklan full EasyList + EasyPrivacy (107 ribu+ aturan: domain,
+  pengecualian, sembunyi elemen iklan), whitelist per situs,
+  statistik blokir, update mingguan diam-diam — lihat FILTERS.md
 - Mode desktop, mode gelap web, JavaScript bisa dimatikan (per situs)
 - Riwayat, bookmark (+ bookmark semua tab)
 - Tekan lama link/gambar/video, lihat sumber daya halaman
 - Cari di halaman, mode penyamaran, bersihkan data
 - Buka semua link dari clipboard jadi tab / antrean download
+
+### Privasi (v1.1.0)
+- Sembunyikan bekas download dari daftar, pencarian, dan badge
+- Daftar "Tersembunyi" dikunci sidik jari / PIN perangkat
+- Pilihan sembunyikan file fisik juga (nama diawali titik, hilang dari
+  galeri/file manager biasa), bisa ditampilkan lagi seperti semula
+- Download dari tab penyamaran otomatis tersembunyi (bisa dimatikan)
+- Notifikasi download tersembunyi generik, tanpa nama file
+
+### Pemutar media (v1.2.0)
+- Putar video/audio hasil download di dalam ApexDM: fullscreen landscape,
+  gesture kecerahan/volume/seek, double-tap ±10 detik, kecepatan 0,5–2x,
+  kunci layar, loop, playlist next/previous, ingat posisi terakhir
+- Subtitle .srt/.vtt bernama sama di folder yang sama dimuat otomatis
+- Audio jalan di background dengan notifikasi media
+
+### Pengelola arsip (v1.2.0)
+- Buka isi ZIP dan TAR/TAR.GZ: pohon folder, cari, pratinjau gambar/teks
+- Ekstrak semua/terpilih ke Download/ApexDM/<nama-arsip>/ dengan
+  perlindungan zip-slip, progres + batal
+- Buat arsip ZIP dari file selesai terpilih
+- RAR/7z dan ZIP berpassword belum didukung (pesan jujur di aplikasi)
+
+### Animasi (v1.2.0)
+- Transisi tab, kartu masuk bergantian, bottom sheet mulus, tombol
+  membal, shimmer saat memeriksa link, centang selesai, ring beranimasi
+- Menghormati skala durasi animator / kurangi gerak sistem
 
 ### Lainnya
 - Tema terang/gelap/ikut sistem, 4 warna aksen
@@ -49,8 +78,11 @@ Dibuat oleh Nata (Nataslamet) bersama Muse.
 
 - Server tanpa dukungan Range hanya bisa 1 koneksi dan tidak bisa resume
   (diberitahukan di aplikasi, bukan diam-diam)
-- Streaming HLS (.m3u8) terdeteksi tapi belum bisa diunduh (rencana v1.1)
-- Torrent/magnet, FTP, dan video DRM (Netflix dkk.) tidak didukung
+- Streaming HLS (.m3u8) terdeteksi tapi belum bisa diunduh
+- Torrent/magnet, FTP, RAR/7z, ZIP berpassword, dan video DRM
+  (Netflix dkk.) tidak didukung
+- Pemutar memakai codec perangkat; format yang tidak didukung
+  ditawarkan dibuka aplikasi lain
 - Mode penyamaran memakai cookie WebView bersama; cookie dibersihkan
   saat keluar mode penyamaran
 - Android 10 (API 29) ke atas

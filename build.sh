@@ -12,7 +12,7 @@ PLATFORM="$SDK/platforms/android-34/android.jar"
 KOTLINC="${KOTLINC:-$HOME/workspace/tools/kotlinc/bin/kotlinc}"
 STDLIB="${KOTLIN_STDLIB:-tools/kotlin-stdlib.jar}"
 export JAVA_OPTS="${JAVA_OPTS:--Xmx512m}"
-export KOTLIN_OPTS="${KOTLIN_OPTS:--Xmx640m}"
+export KOTLIN_OPTS="${KOTLIN_OPTS:--Xmx1536m}"
 
 for f in "$PLATFORM" "$BT/aapt2" "$BT/d8" "$BT/zipalign" "$BT/apksigner" "$KOTLINC" "$STDLIB"; do
     [ -e "$f" ] || { echo "Tidak ditemukan: $f" >&2; exit 1; }
@@ -42,8 +42,9 @@ echo "== aapt2 compile+link =="
     --java build/gen \
     --min-sdk-version 29 \
     --target-sdk-version 34 \
-    --version-code 4 \
-    --version-name 1.1.0 \
+    --version-code 5 \
+    --version-name 1.2.0 \
+    -A app/src/main/assets \
     build/res.zip
 
 echo "== kotlinc =="
@@ -84,9 +85,9 @@ fi
     --ks "$KEYSTORE" --ks-key-alias apexdm \
     --ks-pass "pass:$(cat "$PASS_FILE")" \
     --key-pass "pass:$(cat "$PASS_FILE")" \
-    --out ApexDM-v1.1.0.apk build/aligned.apk
+    --out ApexDM-v1.2.0.apk build/aligned.apk
 
-"$BT/apksigner" verify --verbose ApexDM-v1.1.0.apk
-"$BT/zipalign" -c -p 4 ApexDM-v1.1.0.apk
-ls -l ApexDM-v1.1.0.apk
-sha256sum ApexDM-v1.1.0.apk
+"$BT/apksigner" verify --verbose ApexDM-v1.2.0.apk
+"$BT/zipalign" -c -p 4 ApexDM-v1.2.0.apk
+ls -l ApexDM-v1.2.0.apk
+sha256sum ApexDM-v1.2.0.apk

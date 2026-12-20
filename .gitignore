@@ -4,3 +4,5 @@ keystore-password.txt
 tools/*.jar
 .gradle/
 local.properties
+*.apk
+*.idsig

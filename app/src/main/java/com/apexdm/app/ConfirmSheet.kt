@@ -242,6 +242,11 @@ object DownloadConfirm {
                 activity.startActivity(Intent.createChooser(intent, "Bagikan tautan"))
             })
             body.addView(linkActions)
+            body.addView(Ui.Shimmer(activity, p).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
+            })
 
             // ---- Simpan sebagai
             label("Simpan sebagai")

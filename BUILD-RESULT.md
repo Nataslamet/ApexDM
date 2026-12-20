@@ -289,3 +289,67 @@ kalau aplikasi mati di tengah, progres bisa hilang.
   termasuk nama ber-spasi, plus regresi segmen/persen/mesin pencari.
 - Belum teruji di HP asli: BiometricPrompt, rename MediaStore file
   2,1 GB, dan notifikasi generik perlu tes Nata di Galaxy A56.
+
+---
+
+# BUILD-RESULT — ApexDM v1.2.0
+
+- **Selesai:** 20 Des 2026 **14:10 WIB** (build bersih terakhir).
+- **APK:** `ApexDM-v1.2.0.apk` — **2.039.936 byte (±1,95 MB)**.
+  Naik sah dari 735 KB: daftar filter EasyList+EasyPrivacy gzip
+  1.198.757 byte di assets + kode pemutar/arsip/adblock/animasi.
+  Bukan 5 MB dan tidak diisi file sampah.
+- **SHA-256:** `73bfc32c99a8c83b786377a45d0e8a9b9d4dc4e928f4bc169f7732ebbd4f1dfe`
+- **Package/versi:** `com.apexdm.app`, versionName 1.2.0,
+  versionCode 5, minSdk 29, targetSdk 34, universal (tanpa native lib).
+- **Izin tidak berubah:** INTERNET, ACCESS_NETWORK_STATE,
+  FOREGROUND_SERVICE, FOREGROUND_SERVICE_DATA_SYNC, POST_NOTIFICATIONS.
+- **Keystore sama persis** dengan v1.1.0 (digest signer identik
+  `4ef706ce…`), install menimpa, data v1.1.0 terbaca utuh
+  (format downloads.json tidak diubah).
+- **Belum diupload GitHub** (rilis menyusul setelah tes Nata).
+
+## Fitur baru
+
+1. **Pemutar media bawaan** (Player.kt + Subtitle.kt): video fullscreen
+   landscape, kontrol lengkap, gesture kecerahan/volume/seek,
+   double-tap ±10 dtk, kecepatan 0,5–2x, loop, kunci layar, playlist
+   sejenis + auto-next, posisi terakhir per file + tawaran lanjut,
+   subtitle .srt/.vtt nama sama di folder sama (parse sendiri, CC
+   nyala/mati), audio background + notifikasi MediaStyle/MediaSession
+   (bukan foreground service; proses bisa dibunuh OS), error codec
+   jujur + buka aplikasi lain.
+2. **Pengelola arsip** (Archive.kt + ArchiveCore.kt): ZIP + TAR/TAR.GZ
+   pohon folder/cari/pratinjau gambar-teks, ekstrak semua/terpilih ke
+   Download/ApexDM/<nama-arsip>/ via MediaStore, progres+batal,
+   zip-slip ditolak+dilaporkan, buat ZIP dari item selesai terpilih.
+   RAR/7z dan ZIP berpassword: pesan jujur belum didukung.
+3. **Adblock full** (Adblock.kt + AdblockCore.kt): EasyList +
+   EasyPrivacy dibundel gzip di assets (diunduh 20 Des 2026 dari
+   mirror resmi easylist-downloads.adblockplus.org, lisensi dual
+   GPLv3/CC BY-SA 3.0 — detail FILTERS.md), 107.649 aturan aktif,
+   ||domain^, @@, $domain=, $third-party, kosmetik ## + #@#
+   (generik dibatasi 2.000 selector), scriptlet YouTube skip/mute
+   sederhana, update mingguan senyap, statistik + saklar per daftar
+   di Atur → Browser, whitelist per situs tetap.
+4. **Animasi Material 3** (Ui.kt + MainActivity/ConfirmSheet):
+   transisi tab fade+scale, kartu stagger (maks 12 pertama), chip
+   bergeser masuk, bottom sheet naik + item stagger, tombol membal,
+   shimmer memeriksa link, centang menggambar saat selesai, ring &
+   progress beranimasi. Menghormati animator duration scale sistem
+   (0 = animasi mati).
+
+## Verifikasi
+
+- `./build.sh` bersih sukses (KOTLIN_OPTS dinaikkan ke -Xmx1536m);
+  `apksigner verify` Verifies v3, 1 signer, digest sama v1.1.0;
+  `zipalign -c -p 4` OK; badging 1.2.0/5, izin sama; assets filter
+  terkemas (easylist.txt.gz 769.081 + easyprivacy.txt.gz 429.676).
+- Harness JVM: subtitle SRT/VTT 17 cek PASS; arsip 29/29 PASS
+  (daftar ZIP/TAR.GZ, zip-slip ditolak, ekstrak terpilih);
+  adblock 40 tes PASS (domain, @@, $domain=, kosmetik+#@#, daftar
+  asli), parse penuh EasyList ±0,9–2,2 dtk + EasyPrivacy ±0,6–0,9 dtk
+  di background VM, cocok ±0,19 ms/request.
+- **Belum teruji di HP asli**: pemutar (codec/gesture/background
+  audio), ekstrak MediaStore file besar, parse+injeksi adblock di
+  A56, dan rasa animasinya perlu tes Nata.

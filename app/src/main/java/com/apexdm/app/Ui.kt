@@ -15,6 +15,9 @@ import android.content.res.ColorStateList
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
+import android.provider.Settings
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -74,6 +77,137 @@ object Ui {
     fun dp(context: Context, v: Int): Int =
         (v * context.resources.displayMetrics.density + 0.5f).toInt()
 
+    // ------------------------------------------------------------- animasi
+    /** Skala durasi animator sistem; 0 = kurangi gerak, animasi dimatikan. */
+    fun motionScale(context: Context): Float = try {
+        Settings.Global.getFloat(context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+    } catch (e: Exception) { 1f }
+
+    fun dur(context: Context, ms: Long): Long {
+        val scale = motionScale(context)
+        return if (scale <= 0f) 0 else (ms * scale).toLong().coerceAtLeast(1)
+    }
+
+    /** Masuk halus: fade + naik sedikit, dengan jeda stagger opsional. */
+    fun enter(view: View, index: Int = 0, riseDp: Int = 14) {
+        val d = dur(view.context, 260)
+        if (d == 0L) return
+        view.alpha = 0f
+        view.translationY = dp(view.context, riseDp).toFloat()
+        view.animate().alpha(1f).translationY(0f)
+            .setStartDelay(dur(view.context, (index.coerceAtMost(10) * 35).toLong()))
+            .setDuration(d).setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    /** Transisi layar: fade + scale lembut dari 0.98. */
+    fun screenIn(view: View) {
+        val d = dur(view.context, 220)
+        if (d == 0L) return
+        view.alpha = 0f; view.scaleX = 0.985f; view.scaleY = 0.985f
+        view.animate().alpha(1f).scaleX(1f).scaleY(1f)
+            .setDuration(d).setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    /** Tombol membal saat ditekan; tidak mengganggu klik/ripple. */
+    fun pressBounce(view: View) {
+        view.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    val d = dur(v.context, 90)
+                    if (d > 0) v.animate().scaleX(0.96f).scaleY(0.96f)
+                        .setDuration(d).start()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val d = dur(v.context, 180)
+                    if (d > 0) v.animate().scaleX(1f).scaleY(1f).setDuration(d)
+                        .setInterpolator(OvershootInterpolator(2.2f)).start()
+                    else { v.scaleX = 1f; v.scaleY = 1f }
+                }
+            }
+            false
+        }
+    }
+
+    /** Shimmer sederhana untuk status memeriksa/memuat. */
+    class Shimmer(context: Context, private val p: Palette) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var phase = 0f
+        private val tick = object : Runnable {
+            override fun run() {
+                phase = (phase + 0.035f) % 1.6f
+                invalidate()
+                if (isAttachedToWindow) postDelayed(this, 16)
+            }
+        }
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            if (motionScale(context) > 0f) post(tick)
+        }
+        override fun onDetachedFromWindow() {
+            removeCallbacks(tick); super.onDetachedFromWindow()
+        }
+        override fun onMeasure(w: Int, h: Int) {
+            setMeasuredDimension(MeasureSpec.getSize(w), dp(context, 14))
+        }
+        override fun onDraw(canvas: Canvas) {
+            val r = height / 2f
+            paint.color = p.surfaceVariant
+            canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), r, r, paint)
+            val cx = (phase - 0.3f) * width
+            val grad = android.graphics.LinearGradient(
+                cx - width * 0.25f, 0f, cx + width * 0.25f, 0f,
+                intArrayOf(Color.TRANSPARENT, p.primaryContainer, Color.TRANSPARENT),
+                null, android.graphics.Shader.TileMode.CLAMP)
+            paint.shader = grad
+            canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), r, r, paint)
+            paint.shader = null
+        }
+    }
+
+    /** Centang yang menggambar dirinya (download selesai). */
+    class CheckDraw(context: Context, private val p: Palette) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private var t = 0f
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            val d = dur(context, 520)
+            if (d == 0L) { t = 1f; invalidate(); return }
+            android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = d; interpolator = DecelerateInterpolator()
+                addUpdateListener { t = it.animatedValue as Float; invalidate() }
+                start()
+            }
+        }
+        override fun onMeasure(w: Int, h: Int) {
+            val size = dp(context, 44); setMeasuredDimension(size, size)
+        }
+        override fun onDraw(canvas: Canvas) {
+            val cx = width / 2f; val cy = height / 2f
+            val r = minOf(cx, cy) - dp(context, 3)
+            paint.color = p.success; paint.strokeWidth = dp(context, 3).toFloat()
+            canvas.drawArc(RectF(cx - r, cy - r, cx + r, cy + r),
+                -90f, 360f * minOf(t * 1.4f, 1f), false, paint)
+            if (t > 0.35f) {
+                val k = ((t - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                val x1 = cx - r * 0.45f; val y1 = cy + r * 0.02f
+                val x2 = cx - r * 0.12f; val y2 = cy + r * 0.38f
+                val x3 = cx + r * 0.5f; val y3 = cy - r * 0.34f
+                if (k < 0.45f) {
+                    val f = k / 0.45f
+                    canvas.drawLine(x1, y1, x1 + (x2 - x1) * f, y1 + (y2 - y1) * f, paint)
+                } else {
+                    canvas.drawLine(x1, y1, x2, y2, paint)
+                    val f = (k - 0.45f) / 0.55f
+                    canvas.drawLine(x2, y2, x2 + (x3 - x2) * f, y2 + (y3 - y2) * f, paint)
+                }
+            }
+        }
+    }
+
     fun rounded(color: Int, radiusDp: Int, context: Context,
                 strokeColor: Int? = null, strokeDp: Int = 1): GradientDrawable {
         return GradientDrawable().apply {
@@ -116,6 +250,7 @@ object Ui {
             setPadding(dp(context, 20), dp(context, 13), dp(context, 20), dp(context, 13))
             isClickable = true
             setOnClickListener { onClick() }
+            pressBounce(this)
         }
     }
 
@@ -127,6 +262,7 @@ object Ui {
             setPadding(dp(context, 20), dp(context, 13), dp(context, 20), dp(context, 13))
             isClickable = true
             setOnClickListener { onClick() }
+            pressBounce(this)
         }
     }
 
@@ -138,6 +274,7 @@ object Ui {
             setPadding(dp(context, 20), dp(context, 12), dp(context, 20), dp(context, 12))
             isClickable = true
             setOnClickListener { onClick() }
+            pressBounce(this)
         }
     }
 
@@ -153,6 +290,7 @@ object Ui {
             setPadding(dp(context, 16), dp(context, 9), dp(context, 16), dp(context, 9))
             isClickable = true
             setOnClickListener { onClick() }
+            pressBounce(this)
         }
     }
 
@@ -216,6 +354,7 @@ object Ui {
             background = ripple(context, rounded(Color.TRANSPARENT, sizeDp / 2, context), p)
             isClickable = true
             setOnClickListener { onClick() }
+            pressBounce(this)
         }
         val iv = ImageView(context).apply {
             setImageResource(drawableRes)
@@ -237,7 +376,17 @@ object Ui {
     /** Progress bar membulat gaya M3. fraction<0 = tak tentu (animasi sederhana). */
     class Progress(context: Context, private val p: Palette) : View(context) {
         var fraction: Float = 0f
-            set(v) { field = v; invalidate() }
+            set(v) {
+                val target = v.coerceIn(0f, 1f)
+                val d = dur(context, 300)
+                if (d == 0L || !isAttachedToWindow) { field = target; invalidate(); return }
+                val from = field
+                android.animation.ValueAnimator.ofFloat(from, target).apply {
+                    duration = d; interpolator = DecelerateInterpolator()
+                    addUpdateListener { field = it.animatedValue as Float; invalidate() }
+                    start()
+                }
+            }
         var barColor: Int = p.primary
             set(v) { field = v; invalidate() }
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -260,7 +409,17 @@ object Ui {
     /** Ring progress untuk detail download. */
     class Ring(context: Context, private val p: Palette) : View(context) {
         var fraction: Float = 0f
-            set(v) { field = v; invalidate() }
+            set(v) {
+                val target = v.coerceIn(0f, 1f)
+                val d = dur(context, 420)
+                if (d == 0L || !isAttachedToWindow) { field = target; invalidate(); return }
+                val from = field
+                android.animation.ValueAnimator.ofFloat(from, target).apply {
+                    duration = d; interpolator = DecelerateInterpolator()
+                    addUpdateListener { field = it.animatedValue as Float; invalidate() }
+                    start()
+                }
+            }
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
@@ -604,10 +763,15 @@ object Ui {
             dialog.show()
             // Animasi naik dari bawah.
             sheetRoot.post {
-                sheetRoot.translationY = sheetRoot.height.toFloat()
-                sheetRoot.animate().translationY(0f).setDuration(240)
-                    .setInterpolator(android.view.animation.DecelerateInterpolator())
-                    .start()
+                val d = dur(activity, 260)
+                if (d > 0) {
+                    sheetRoot.translationY = sheetRoot.height.toFloat()
+                    sheetRoot.animate().translationY(0f).setDuration(d)
+                        .setInterpolator(DecelerateInterpolator()).start()
+                    for (i in 0 until minOf(content.childCount, 12)) {
+                        enter(content.getChildAt(i), i, riseDp = 8)
+                    }
+                }
             }
             return this
         }

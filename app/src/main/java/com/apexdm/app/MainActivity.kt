@@ -47,6 +47,8 @@ class MainActivity : Activity() {
     private var sortMode = 0 // 0 terbaru, 1 nama, 2 ukuran, 3 status
     private val speedSamples = mutableMapOf<String, MutableList<Double>>()
     private var listScroll: ScrollView? = null
+    private var animateNextRender = true
+    private val celebratedDone = mutableSetOf<String>()
 
     companion object {
         const val TAB_HOME = 0
@@ -186,6 +188,7 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 isClickable = true
                 setOnClickListener { detailItemId = null; showTab(tab) }
+                Ui.pressBounce(this)
                 setPadding(0, dp(2), 0, dp(2))
             }
             val pill = FrameLayout(this).apply {
@@ -207,6 +210,7 @@ class MainActivity : Activity() {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
             }
+            if (selected) Ui.enter(pill, 0, riseDp = 4)
             cell.addView(pill)
             cell.addView(Ui.text(this, label, 12f,
                 if (selected) p.onSurface else p.onSurfaceVariant,
@@ -269,6 +273,8 @@ class MainActivity : Activity() {
         }
         content.addView(view, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        if (!preserveScroll && animateNextRender) Ui.screenIn(view)
+        animateNextRender = true
         if (preserveScroll && scrollY > 0) {
             listScroll?.post { listScroll?.scrollTo(0, scrollY) }
         }
@@ -368,6 +374,7 @@ class MainActivity : Activity() {
             }
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f))
         pasteCard.addView(row)
+        Ui.enter(pasteCard, 0)
         column.addView(pasteCard)
 
         // Banner clipboard
@@ -420,6 +427,7 @@ class MainActivity : Activity() {
             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(10) })
         stats.addView(statCard(Util.formatBytes(totalBytes), "total terunduh"),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        Ui.enter(stats, 1)
         column.addView(stats)
 
         // Aksi cepat
@@ -433,6 +441,7 @@ class MainActivity : Activity() {
             })
         actions.addView(Ui.tonalButton(this, p, "Lihat download") { showTab(TAB_DOWNLOAD) },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        Ui.enter(actions, 2)
         column.addView(actions)
 
         val recent = manager.items.filter { !it.hiddenFromList }.take(3)
@@ -440,7 +449,9 @@ class MainActivity : Activity() {
             column.addView(Ui.text(this, "Terakhir", 18f, p.onSurface, bold = true).apply {
                 setPadding(dp(4), dp(22), 0, dp(10))
             })
-            for (item in recent) column.addView(downloadCard(item))
+            recent.forEachIndexed { i, item ->
+                val card = downloadCard(item); Ui.enter(card, i + 3); column.addView(card)
+            }
         }
         return outer
     }
@@ -520,7 +531,7 @@ class MainActivity : Activity() {
         }
         val statusChips = if (doneOnly) listOf("Selesai")
                           else listOf("Semua", "Mengunduh", "Selesai", "Tersembunyi")
-        for (label in statusChips) {
+        for ((chipIndex, label) in statusChips.withIndex()) {
             val selected = (if (doneOnly) "Selesai" else filterChip) == label
             chipsRow.addView(Ui.chip(this, p, label, selected) {
                 if (label == "Tersembunyi") openHiddenList()
@@ -532,6 +543,7 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(8) })
         }
+        for (i in 0 until chipsRow.childCount) Ui.enter(chipsRow.getChildAt(i), i, riseDp = 6)
         val categories = listOf("Semua", "Video", "Audio", "APK", "Arsip", "Gambar", "Dokumen")
         val catScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -549,6 +561,7 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(8) })
         }
+        for (i in 0 until catRow.childCount) Ui.enter(catRow.getChildAt(i), i, riseDp = 6)
         outer.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(catRow)
@@ -586,7 +599,11 @@ class MainActivity : Activity() {
                 setPadding(dp(20), dp(48), dp(20), dp(20))
             })
         } else {
-            for (item in items) column.addView(downloadCard(item))
+            items.forEachIndexed { i, item ->
+                val card = downloadCard(item)
+                if (i < 12) Ui.enter(card, i)
+                column.addView(card)
+            }
         }
         return outer
     }
@@ -648,7 +665,13 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
             isClickable = true
-            setOnClickListener { detailItemId = item.id; render() }
+            setOnClickListener {
+                if (item.status == Status.DONE && Player.isMedia(item)) playItem(item)
+                else if (item.status == Status.DONE && Archive.isArchive(item))
+                    Archive.show(this@MainActivity, item)
+                else { detailItemId = item.id; render() }
+            }
+            Ui.pressBounce(this)
         }
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -686,7 +709,11 @@ class MainActivity : Activity() {
         // Tombol aksi utama: jeda / lanjut / buka
         val actionIcon = when (item.status) {
             Status.DOWNLOADING, Status.PROBING -> R.drawable.ic_pause
-            Status.DONE -> R.drawable.ic_open
+            Status.DONE -> when {
+                Player.isMedia(item) -> R.drawable.ic_play
+                Archive.isArchive(item) -> R.drawable.ic_layers
+                else -> R.drawable.ic_open
+            }
             else -> R.drawable.ic_play
         }
         val actionBg = FrameLayout(this).apply {
@@ -769,6 +796,8 @@ class MainActivity : Activity() {
             Status.DOWNLOADING, Status.PROBING, Status.QUEUED, Status.WAITING ->
                 manager.pause(item)
             Status.DONE -> {
+                if (Player.isMedia(item)) { playItem(item); return }
+                if (Archive.isArchive(item)) { Archive.show(this, item); return }
                 val intent = manager.openIntent(item)
                 if (intent == null) toast("File hasil tidak ditemukan.")
                 else try { startActivity(intent) }
@@ -777,6 +806,37 @@ class MainActivity : Activity() {
             else -> manager.resume(item)
         }
         render(preserveScroll = true)
+    }
+
+    private fun playItem(item: Item) {
+        val playlist = manager.items.filter {
+            it.status == Status.DONE && Player.isMedia(it) &&
+                Player.isVideo(it) == Player.isVideo(item) &&
+                (item.hiddenFromList || !it.hiddenFromList)
+        }
+        val idx = playlist.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+        Player.show(this, if (playlist.isEmpty()) listOf(item) else playlist, idx)
+    }
+
+    private fun showCreateZipPicker() {
+        val done = manager.items.filter { it.status == Status.DONE && !it.hiddenFromList }
+        if (done.isEmpty()) { toast("Belum ada file selesai untuk diarsipkan."); return }
+        val selected = mutableSetOf<String>()
+        val sheet = Ui.sheet(this, p, "Buat arsip ZIP",
+            "Pilih file selesai yang mau digabung")
+        for (item in done.take(50)) {
+            sheet.checkItem(item.name, Util.formatBytes(item.size), false) { checked ->
+                if (checked) selected.add(item.id) else selected.remove(item.id)
+            }
+        }
+        sheet.buttons("Buat ZIP", "Batal", onPrimary = {
+            val picked = done.filter { it.id in selected }
+            if (picked.isEmpty()) toast("Pilih minimal satu file.")
+            else Archive.createZip(this, picked) { name ->
+                if (name.isNotEmpty()) toast("Arsip dibuat: $name")
+            }
+        })
+        sheet.show()
     }
 
     private fun showItemMenu(item: Item) {
@@ -792,8 +852,20 @@ class MainActivity : Activity() {
             }
         }
         sheet.item(R.drawable.ic_info, "Detail") { detailItemId = item.id; render() }
+        if (item.status == Status.DONE && Player.isMedia(item)) {
+            sheet.item(R.drawable.ic_play, "Putar di ApexDM") { playItem(item) }
+        }
+        if (item.status == Status.DONE && Archive.isArchive(item)) {
+            sheet.item(R.drawable.ic_layers, "Buka arsip") { Archive.show(this, item) }
+        }
         if (item.status == Status.DONE) {
-            sheet.item(R.drawable.ic_open, "Buka file") { primaryAction(item) }
+            sheet.item(R.drawable.ic_open, "Buka dengan aplikasi lain") {
+                val intent = manager.openIntent(item)
+                if (intent == null) toast("File hasil tidak ditemukan.")
+                else try { startActivity(intent) }
+                     catch (e: Exception) { toast("Tidak ada aplikasi untuk membuka file ini.") }
+            }
+            sheet.item(R.drawable.ic_layers, "Buat arsip ZIP…") { showCreateZipPicker() }
         }
         sheet.item(R.drawable.ic_share, "Bagikan") {
             try { startActivity(manager.shareIntent(item)) }
@@ -980,7 +1052,21 @@ class MainActivity : Activity() {
         ringWrap.addView(ringTexts, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        if (item.status == Status.DONE && celebratedDone.add(item.id)) {
+            val check = Ui.CheckDraw(this, p)
+            ringWrap.addView(check, FrameLayout.LayoutParams(
+                dp(64), dp(64), Gravity.BOTTOM or Gravity.END))
+        }
         column.addView(ringWrap)
+        if (item.status == Status.PROBING) {
+            column.addView(Ui.Shimmer(this, p).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(14); leftMargin = dp(24); rightMargin = dp(24)
+                }
+            })
+        }
 
         column.addView(Ui.text(this, item.name, 20f, p.onSurface, bold = true).apply {
             gravity = Gravity.CENTER
@@ -1064,7 +1150,11 @@ class MainActivity : Activity() {
         }
         val primaryLabel = when (item.status) {
             Status.DOWNLOADING, Status.PROBING, Status.QUEUED, Status.WAITING -> "Jeda"
-            Status.DONE -> "Buka file"
+            Status.DONE -> when {
+                Player.isMedia(item) -> "Putar di ApexDM"
+                Archive.isArchive(item) -> "Buka arsip"
+                else -> "Buka file"
+            }
             else -> "Lanjut"
         }
         buttons.addView(Ui.filledButton(this, p, primaryLabel) { primaryAction(item) },
@@ -1082,7 +1172,7 @@ class MainActivity : Activity() {
 
     private fun settingsScreen(): View {
         val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        outer.addView(header("Pengaturan", "ApexDM v1.1.0"))
+        outer.addView(header("Pengaturan", "ApexDM v1.2.0"))
         val (scroll, column) = scrollColumn()
         outer.addView(scroll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -1195,8 +1285,19 @@ class MainActivity : Activity() {
         }
         brCard.addView(Ui.divider(this, p))
         brCard.addView(Ui.switchRow(this, p, "Blokir iklan",
-            "Daftar host iklan/pelacak, update diam-diam", prefs.adblock) { v ->
+            "EasyList + EasyPrivacy: aturan domain, pengecualian, dan sembunyi elemen iklan",
+            prefs.adblock) { v ->
             prefs.adblock = v
+        })
+        brCard.addView(Ui.divider(this, p))
+        brCard.addView(Ui.switchRow(this, p, "Daftar EasyList",
+            "Aturan iklan utama", Adblock.listEnabled(this, "adblock_easylist")) { v ->
+            Adblock.setListEnabled(this, "adblock_easylist", v)
+        })
+        brCard.addView(Ui.divider(this, p))
+        brCard.addView(Ui.switchRow(this, p, "Daftar EasyPrivacy",
+            "Aturan pelacak/privasi", Adblock.listEnabled(this, "adblock_easyprivacy")) { v ->
+            Adblock.setListEnabled(this, "adblock_easyprivacy", v)
         })
         brCard.addView(Ui.divider(this, p))
         brCard.addView(Ui.switchRow(this, p, "Tangkap audio/video",
@@ -1204,17 +1305,21 @@ class MainActivity : Activity() {
             prefs.captureMedia = v
         })
         brCard.addView(Ui.divider(this, p))
-        choiceRow(brCard, "Filter adblock", "${Adblock.count()} host") {
+        choiceRow(brCard, "Filter adblock", "${Adblock.count()} aturan") {
             toast("Memperbarui filter adblock…")
             Thread {
                 val ok = Adblock.update(this)
                 runOnUiThread {
-                    toast(if (ok) "Filter adblock diperbarui: ${Adblock.count()} host."
+                    toast(if (ok) "Filter adblock diperbarui: ${Adblock.count()} aturan."
                           else "Gagal update filter, daftar lama tetap dipakai.")
                     render()
                 }
             }.start()
         }
+        brCard.addView(Ui.text(this, Adblock.stats(this), 13f,
+            p.onSurfaceVariant).apply {
+            setPadding(dp(16), dp(10), dp(16), dp(14))
+        })
 
         section("PRIVASI")
         val privCard = card()
@@ -1274,14 +1379,15 @@ class MainActivity : Activity() {
 
         section("TENTANG")
         val aboutCard = card()
-        choiceRow(aboutCard, "Versi", "1.1.0") { }
+        choiceRow(aboutCard, "Versi", "1.2.0") { }
         aboutCard.addView(Ui.divider(this, p))
         choiceRow(aboutCard, "Cek update GitHub", "Periksa") { checkUpdate() }
         aboutCard.addView(Ui.divider(this, p))
         aboutCard.addView(Ui.text(this,
             "ApexDM — downloader file besar multi-koneksi dengan browser bawaan. " +
             "Hasil download tersimpan di Download/ApexDM per kategori. " +
-            "Torrent, streaming HLS, dan video DRM belum didukung di v1.",
+            "v1.2.0: pemutar media + subtitle, pengelola arsip ZIP/TAR, " +
+            "adblock EasyList+EasyPrivacy. Torrent, HLS, RAR/7z, dan DRM belum didukung.",
             14f, p.onSurfaceVariant).apply {
             setPadding(dp(16), dp(14), dp(16), dp(14))
         })
@@ -1321,7 +1427,7 @@ class MainActivity : Activity() {
                     }
                     message = when {
                         tag.isNullOrBlank() -> "Tidak ada rilis ditemukan."
-                        tag.removePrefix("v") == "1.1.0" ->
+                        tag.removePrefix("v") == "1.2.0" ->
                             "Kamu sudah memakai versi terbaru ($tag)."
                         apkUrl != null -> "Update $tag tersedia. Unduh APK-nya sekarang?"
                         else -> "Rilis $tag ada, tapi tanpa file APK."
@@ -1335,7 +1441,7 @@ class MainActivity : Activity() {
                     .setTitle("Update ApexDM")
                     .setMessage(message)
                     .setNegativeButton("Tutup", null)
-                if (apkUrl != null && tag?.removePrefix("v") != "1.1.0") {
+                if (apkUrl != null && tag?.removePrefix("v") != "1.2.0") {
                     builder.setPositiveButton("Unduh update") { _, _ ->
                         manager.add(apkUrl!!, nameHint = "ApexDM-$tag.apk")
                         toast("Update masuk antrean. Selesai unduh, ketuk file untuk install.")

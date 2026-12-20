@@ -410,7 +410,9 @@ class BrowserView(
                 val url = request.url.toString()
                 val pageHost = Util.hostOf(tab.url)
                 val adblockOn = prefs.adblock && siteBool(pageHost, "adblock", true)
-                if (adblockOn && !request.isForMainFrame && Adblock.isBlocked(url)) {
+                if (adblockOn && !request.isForMainFrame &&
+                    Adblock.isBlocked(url, pageHost)) {
+                    Adblock.noteBlocked(pageHost)
                     return WebResourceResponse(
                         "text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 }
@@ -450,6 +452,7 @@ class BrowserView(
                 tab.title = view.title ?: ""
                 if (!incognito) store.addHistory(tab.title, url)
                 injectScanners(tab)
+                injectAdblock(tab, url)
                 if (siteBool(Util.hostOf(url), "dark", false)) injectDarkMode(view)
                 if (tab === activeTab()) updateChrome()
                 persistTabs()
@@ -559,6 +562,25 @@ class BrowserView(
             for(var i=0;i<els.length&&out.length<300;i++){var s=els[i].href||els[i].src;
             if(s&&s.indexOf('http')===0)out.push(s);}
             ApexBridge.reportResources(JSON.stringify(out));}catch(e){}})();""", null)
+    }
+
+    /** Cosmetic hiding + scriptlet dari daftar filter (EasyList). */
+    private fun injectAdblock(tab: Tab, url: String) {
+        val wv = tab.webView ?: return
+        val host = Util.hostOf(url)
+        if (!prefs.adblock || !siteBool(host, "adblock", true)) return
+        val css = Adblock.cosmeticCss(host)
+        if (css.isNotEmpty()) {
+            val esc = org.json.JSONObject.quote(css)
+            wv.evaluateJavascript(
+                "(function(){try{var id='apexdm-cosmetic';" +
+                "var s=document.getElementById(id);" +
+                "if(!s){s=document.createElement('style');s.id=id;" +
+                "(document.head||document.documentElement).appendChild(s);}" +
+                "s.textContent=$esc;}catch(e){}})();", null)
+        }
+        val js = Adblock.scriptletJs(host)
+        if (js.isNotEmpty()) wv.evaluateJavascript(js, null)
     }
 
     private fun injectDarkMode(wv: WebView) {
