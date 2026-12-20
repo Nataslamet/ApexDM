@@ -238,8 +238,11 @@ kalau aplikasi mati di tengah, progres bisa hilang.
 - **APK:** `ApexDM-v1.1.0.apk` — **753.146 byte (±735 KB)**
 - **SHA-256:** `2243418a99dc2cbdc0a006abf2fec15d61a5d9505f7f4469fb6dfa4887205783`
 - **Package/versi:** `com.apexdm.app`, versionName 1.1.0, versionCode 4,
-  izin tidak berubah (tanpa USE_BIOMETRIC; BiometricPrompt framework
-  API 29+ tidak membutuhkannya). Signing keystore sama persis dengan
+  izin tidak berubah. **[KOREKSI 20 Des 2026: klaim lama bahwa
+  BiometricPrompt framework tidak butuh USE_BIOMETRIC itu SALAH —
+  `BiometricManager.canAuthenticate()` melempar SecurityException
+  tanpa izin itu, terbukti crash di Galaxy A56 pada v1.2.1. Izin
+  USE_BIOMETRIC ditambahkan di v1.2.2.]** Signing keystore sama persis dengan
   v1.0.2 (digest sertifikat signer identik), install menimpa, data utuh.
 - **Belum diupload ke GitHub.**
 
@@ -376,3 +379,57 @@ Bukan tumpukan halaman: `render()` memang hanya memasang satu halaman. Akarnya a
 - Kunci daftar tersembunyi dua tahap: sidik jari/wajah dulu (BIOMETRIC_WEAK saja + tombol "Pakai PIN"), PIN/password hanya fallback eksplisit, lockout, atau biometrik belum terdaftar/tidak tersedia — dengan dialog penjelasan jujur kenapa PIN yang diminta. Callback sukses dijaga di UI thread + activity tidak finishing/destroyed.
 - Penangkap log crash: uncaught handler menulis `filesDir/crash.txt`; Pengaturan > Tentang > "Log crash terakhir" (muncul bila ada) untuk lihat/salin/hapus log.
 - Adblock tidak diubah (terbukti jalan di HP: 114.187 aturan, 62 diblokir).
+
+---
+
+# BUILD-RESULT — ApexDM v1.2.2
+
+- **Selesai:** 20 Des 2026 **15:08 WIB** (build bersih `./build.sh`).
+- **APK:** `ApexDM-v1.2.2.apk` — **2.039.936 byte (±1,95 MB)**
+- **SHA-256:** `ea70c201f20d957991b1b2afc1f90fb94e7aa79eabd6464678e4a42b3d67e816`
+- **Package/versi:** `com.apexdm.app`, versionName 1.2.2, versionCode 7,
+  minSdk 29, targetSdk 34, keystore sama persis v1.2.1 (digest signer
+  identik `4ef706ce…`), install menimpa, data utuh.
+- **Belum diupload ke GitHub** (parent push+release).
+
+## Crash yang diperbaiki (log asli Galaxy A56, 20 Des 2026 15:03 WIB)
+
+`SecurityException: Must have USE_BIOMETRIC permission` di
+`BiometricManager.canAuthenticate()` dari `openHiddenList()` saat chip
+Tersembunyi diketuk. Klaim lama "BiometricPrompt framework tidak butuh
+USE_BIOMETRIC" SALAH untuk `canAuthenticate()`; catatan v1.1.0 di atas
+sudah dikoreksi.
+
+## Perbaikan v1.2.2
+
+- Manifest: tambah `USE_BIOMETRIC` (izin normal, tanpa prompt runtime).
+  `USE_FINGERPRINT` TIDAK ditambah: minSdk 29, izin itu hanya relevan
+  API <= 28.
+- Semua panggilan biometrik dibungkus try/catch SecurityException +
+  Exception: `canAuthenticate()` gagal -> dianggap biometrik tidak
+  tersedia -> dialog penjelasan -> PIN; `promptBiometricFirst()` gagal
+  -> dialog penjelasan -> PIN; `promptDeviceCredential()` gagal ->
+  toast jujur, daftar tetap terkunci. Tidak ada jalur crash.
+  `explainThenPin()` juga dijaga activity finishing/destroyed.
+
+## Audit izin vs API (seluruh aplikasi)
+
+- INTERNET: download + WebView. ACCESS_NETWORK_STATE:
+  ConnectivityManager (cek WiFi/jaringan). FOREGROUND_SERVICE +
+  FOREGROUND_SERVICE_DATA_SYNC: DownloadService dataSync.
+  POST_NOTIFICATIONS: notifikasi (diminta runtime). USE_BIOMETRIC:
+  kunci daftar tersembunyi (baru v1.2.2).
+- Tanpa izin khusus (benar di API 29+): MediaStore file milik sendiri
+  (Download/ApexDM), clipboard saat aplikasi di depan, AudioManager +
+  MediaSession pemutar, KeyguardManager.isDeviceSecure, StatFs.
+- Tidak dipakai sama sekali: kamera, mikrofon, lokasi, kontak, SMS,
+  alarm eksak, wake lock, overlay, install packages, all-files access.
+
+## Verifikasi
+
+- Build bersih sukses; `apksigner verify` Verifies v3, 1 signer, digest
+  sama persis v1.2.1; `zipalign -c -p 4` OK; badging 1.2.2/7 dengan
+  izin final: INTERNET, ACCESS_NETWORK_STATE, FOREGROUND_SERVICE,
+  FOREGROUND_SERVICE_DATA_SYNC, POST_NOTIFICATIONS, USE_BIOMETRIC.
+- Belum teruji di A56: prompt sidik jari setelah izin ditambah dan
+  fallback PIN perlu tes Nata (checklist di laporan).

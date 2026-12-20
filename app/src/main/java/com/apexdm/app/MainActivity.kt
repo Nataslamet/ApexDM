@@ -1008,10 +1008,20 @@ class MainActivity : Activity() {
         // fallback eksplisit (tombol "Pakai PIN") atau bila biometrik memang
         // tidak tersedia/terdaftar, dengan penjelasan jujur ke pengguna.
         val bm = getSystemService(android.hardware.biometrics.BiometricManager::class.java)
-        val canBio = if (Build.VERSION.SDK_INT >= 30 && bm != null) {
-            bm.canAuthenticate(
-                android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK)
-        } else android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS
+        // canAuthenticate butuh USE_BIOMETRIC di manifest; tanpa itu
+        // SecurityException (crash v1.2.1). Izin sudah ditambah, dan
+        // panggilan ini tetap dibungkus: kegagalan apa pun jatuh ke PIN,
+        // tidak pernah crash.
+        val canBio = try {
+            if (Build.VERSION.SDK_INT >= 30 && bm != null) {
+                bm.canAuthenticate(
+                    android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK)
+            } else android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS
+        } catch (e: SecurityException) {
+            android.hardware.biometrics.BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE
+        } catch (e: Exception) {
+            android.hardware.biometrics.BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE
+        }
         when (canBio) {
             android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS ->
                 promptBiometricFirst()
@@ -1037,6 +1047,7 @@ class MainActivity : Activity() {
     }
 
     private fun explainThenPin(message: String) {
+        if (isFinishing || isDestroyed) return
         AlertDialog.Builder(this)
             .setTitle("Daftar tersembunyi")
             .setMessage(message)
@@ -1047,69 +1058,85 @@ class MainActivity : Activity() {
 
     /** Tahap 1: biometrik saja, tombol negatif beralih ke PIN. */
     private fun promptBiometricFirst() {
-        val prompt = BiometricPrompt.Builder(this)
-            .setTitle("Daftar tersembunyi")
-            .setSubtitle("Sentuh sensor sidik jari untuk membuka")
-            .setNegativeButton("Pakai PIN", mainExecutor) { _, _ ->
-                promptDeviceCredential()
-            }
-            .apply {
-                if (Build.VERSION.SDK_INT >= 30) {
-                    setAllowedAuthenticators(
-                        android.hardware.biometrics.BiometricManager.Authenticators
-                            .BIOMETRIC_WEAK)
+        try {
+            val prompt = BiometricPrompt.Builder(this)
+                .setTitle("Daftar tersembunyi")
+                .setSubtitle("Sentuh sensor sidik jari untuk membuka")
+                .setNegativeButton("Pakai PIN", mainExecutor) { _, _ ->
+                    promptDeviceCredential()
                 }
-            }
-            .build()
-        prompt.authenticate(CancellationSignal(), mainExecutor,
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(
-                    result: BiometricPrompt.AuthenticationResult?) {
-                    unlockHiddenAndRender()
-                }
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
-                    // 10=user canceled, 13=negative button (sudah ke PIN), 5=canceled
-                    if (errorCode == 7 || errorCode == 9) {
-                        // 7=lockout, 9=lockout permanen: tawarkan PIN.
-                        explainThenPin(
-                            "Sidik jari terkunci sementara karena terlalu " +
-                            "banyak percobaan gagal, jadi yang diminta " +
-                            "PIN/password kunci layar.")
-                    } else if (errorCode != 10 && errorCode != 13 && errorCode != 5) {
-                        toast("Verifikasi gagal: ${errString ?: "coba lagi"}")
+                .apply {
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        setAllowedAuthenticators(
+                            android.hardware.biometrics.BiometricManager.Authenticators
+                                .BIOMETRIC_WEAK)
                     }
                 }
-            })
+                .build()
+            prompt.authenticate(CancellationSignal(), mainExecutor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(
+                        result: BiometricPrompt.AuthenticationResult?) {
+                        unlockHiddenAndRender()
+                    }
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                        // 10=user canceled, 13=negative button (sudah ke PIN), 5=canceled
+                        if (errorCode == 7 || errorCode == 9) {
+                            // 7=lockout, 9=lockout permanen: tawarkan PIN.
+                            explainThenPin(
+                                "Sidik jari terkunci sementara karena terlalu " +
+                                "banyak percobaan gagal, jadi yang diminta " +
+                                "PIN/password kunci layar.")
+                        } else if (errorCode != 10 && errorCode != 13 && errorCode != 5) {
+                            toast("Verifikasi gagal: ${errString ?: "coba lagi"}")
+                        }
+                    }
+                })
+        } catch (e: SecurityException) {
+            explainThenPin(
+                "Sidik jari tidak bisa dipakai saat ini, jadi yang " +
+                "diminta PIN/password kunci layar.")
+        } catch (e: Exception) {
+            explainThenPin(
+                "Sidik jari tidak bisa dipakai saat ini, jadi yang " +
+                "diminta PIN/password kunci layar.")
+        }
     }
 
     /** Tahap 2 (fallback): kredensial perangkat PIN/pola/password. */
     private fun promptDeviceCredential() {
-        val prompt = BiometricPrompt.Builder(this)
-            .setTitle("Daftar tersembunyi")
-            .setSubtitle("Masukkan PIN/pola/password kunci layar")
-            .apply {
-                if (Build.VERSION.SDK_INT >= 30) {
-                    setAllowedAuthenticators(
-                        android.hardware.biometrics.BiometricManager.Authenticators
-                            .DEVICE_CREDENTIAL)
-                } else {
-                    @Suppress("DEPRECATION")
-                    setDeviceCredentialAllowed(true)
-                }
-            }
-            .build()
-        prompt.authenticate(CancellationSignal(), mainExecutor,
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(
-                    result: BiometricPrompt.AuthenticationResult?) {
-                    unlockHiddenAndRender()
-                }
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
-                    if (errorCode != 10 && errorCode != 13 && errorCode != 5) {
-                        toast("Verifikasi gagal: ${errString ?: "coba lagi"}")
+        try {
+            val prompt = BiometricPrompt.Builder(this)
+                .setTitle("Daftar tersembunyi")
+                .setSubtitle("Masukkan PIN/pola/password kunci layar")
+                .apply {
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        setAllowedAuthenticators(
+                            android.hardware.biometrics.BiometricManager.Authenticators
+                                .DEVICE_CREDENTIAL)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        setDeviceCredentialAllowed(true)
                     }
                 }
-            })
+                .build()
+            prompt.authenticate(CancellationSignal(), mainExecutor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(
+                        result: BiometricPrompt.AuthenticationResult?) {
+                        unlockHiddenAndRender()
+                    }
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                        if (errorCode != 10 && errorCode != 13 && errorCode != 5) {
+                            toast("Verifikasi gagal: ${errString ?: "coba lagi"}")
+                        }
+                    }
+                })
+        } catch (e: SecurityException) {
+            toast("Verifikasi perangkat tidak tersedia, daftar tetap terkunci")
+        } catch (e: Exception) {
+            toast("Verifikasi perangkat tidak tersedia, daftar tetap terkunci")
+        }
     }
 
     // --------------------------------------------------------------- detail
