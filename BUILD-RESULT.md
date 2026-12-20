@@ -181,3 +181,111 @@ memperlambat unduhan 2 MB.
    ulangi dengan **Mulai** (langsung jalan).
 5. Dari browser: klik link file / ketuk tombol media tertangkap →
    sheet konfirmasi yang sama harus muncul sebelum download jalan.
+
+---
+
+# BUILD-RESULT — ApexDM v1.0.2
+
+- **Selesai:** 2026-12-20 01:49 WIB
+- **APK:** `ApexDM-v1.0.2.apk` — **744.812 byte (±727 KB)**
+- **SHA-256:** `c29eadf84b9de768223391949d76c3525839ae9857809b4990655a753d4fec72`
+- **Package/versi:** `com.apexdm.app`, versionName 1.0.2, versionCode 3,
+  izin tidak berubah. Signing keystore sama persis dengan v1.0.1
+  (digest sertifikat signer identik), install menimpa, data utuh.
+- **Belum diupload ke GitHub** (menunggu unduhan penting Nata selesai).
+
+## Akar bug progres 0% / 0 B (screenshot 20 Des 2026 01:44 WIB)
+
+Bukan chunk: byte memang dihitung per buffer di Engine. Bug-nya referensi
+list segmen: `item.segments` masih kosong saat download pertama dimulai,
+Engine membuat list segmen BARU (`job.segments = planSegments(...)`)
+sehingga UI, notifikasi, dan penyimpanan berkala membaca list lama yang
+kosong -> persen dan "X dari Y" selalu 0, sementara kecepatan/ETA (dari
+callback onProgress mesin) jalan normal. Segmen baru tersimpan saat
+download berhenti (pause/selesai) ketika Manager menyalin balik list-nya;
+kalau aplikasi mati di tengah, progres bisa hilang.
+
+## Perbaikan
+
+- Engine mengisi list segmen yang sama (`addAll`), tidak mengganti
+  referensi: UI detail/daftar, notifikasi, ETA, dan `downloads.json`
+  berkala semuanya membaca byte live yang sama, termasuk byte parsial di
+  dalam chunk yang belum selesai.
+- Laporan progres dibatasi ±2x/detik (hemat baterai), plus laporan posisi
+  awal saat segmen terencana/resume dan laporan angka akhir persis saat
+  pause/selesai.
+- Penghitungan kecepatan di Manager disinkronkan antar-worker.
+- Format penyimpanan job/segmen TIDAK berubah: data v1.0.1 (termasuk
+  segmen parsial hasil pause) terbaca dan dilanjutkan apa adanya.
+
+## Verifikasi lokal
+
+- `./build.sh` bersih sukses; `apksigner verify` Verifies (v3, 1 signer,
+  digest sama dengan v1.0.1); `zipalign -c -p 4` OK; badging
+  versionCode 3 / versionName 1.0.2, izin persis sama.
+- Harness JVM baru (transport palsu in-process) **10 pass 0 fail**:
+  file simulasi 256 MB 8 koneksi — segmen terisi di list bersama,
+  progres live >0 dan persen naik sebelum chunk pertama selesai,
+  laporan onProgress live, pause menyimpan byte parsial dan laporan
+  akhir persis; pause/resume 8 MB selesai dengan SHA-256 utuh;
+  resume dari segmen parsial format lama selesai, hash utuh.
+
+---
+
+# BUILD-RESULT — ApexDM v1.1.0
+
+- **Selesai:** 2026-12-20 02:18 WIB
+- **APK:** `ApexDM-v1.1.0.apk` — **753.146 byte (±735 KB)**
+- **SHA-256:** `2243418a99dc2cbdc0a006abf2fec15d61a5d9505f7f4469fb6dfa4887205783`
+- **Package/versi:** `com.apexdm.app`, versionName 1.1.0, versionCode 4,
+  izin tidak berubah (tanpa USE_BIOMETRIC; BiometricPrompt framework
+  API 29+ tidak membutuhkannya). Signing keystore sama persis dengan
+  v1.0.2 (digest sertifikat signer identik), install menimpa, data utuh.
+- **Belum diupload ke GitHub.**
+
+## Fitur privasi "sembunyikan bekas download"
+
+- Menu per item: "Sembunyikan dari daftar" (ikon mata dicoret) /
+  "Tampilkan lagi". Item tersembunyi hilang dari Semua/Mengunduh/Selesai,
+  tab Selesai, pencarian di sana, badge nav, dan ringkasan/terakhir di
+  Beranda. Field baru opsional `hiddenFromList` di downloads.json;
+  data v1.0.2 terbaca apa adanya. Field lama `hidden` tetap berarti
+  file fisik bertitik.
+- Chip filter "Tersembunyi" di tab Download, dikunci BiometricPrompt
+  framework (biometrik lemah + kredensial perangkat PIN/pola/password;
+  API 29 memakai setDeviceCredentialAllowed). Perangkat tanpa kunci
+  layar: peringatan jujur lalu tetap boleh masuk. Keluar filter,
+  pindah tab, atau aplikasi ke background (onStop) mengunci lagi;
+  detail item tersembunyi ikut ditutup saat terkunci.
+- Sheet "Unduh berkas": switch "Sembunyikan dari daftar" di opsi
+  lanjutan di samping "File tersembunyi", berlaku sejak mulai;
+  toast konfirmasi generik tanpa nama file.
+- Download dari tab penyamaran otomatis tersembunyi (semua jalur
+  browser + link clipboard), bisa dimatikan di Atur → Privasi
+  (default nyala).
+- Notifikasi berjalan item tersembunyi generik "Mengunduh file" +
+  persen/kecepatan/ETA saja; notifikasi selesai baru juga generik
+  ("Download selesai" / "File tersimpan."), item biasa menampilkan nama.
+- Item selesai: pilihan "Sembunyikan daftar saja" vs "Sembunyikan
+  daftar + file" (rename DISPLAY_NAME jadi diawali titik via
+  MediaStore, savedName disegarkan dari query; gagal rename dilaporkan
+  jujur dan item tetap tersembunyi dari daftar). "Tampilkan lagi"
+  mengembalikan nama asli. Item masih mengunduh hanya sembunyi daftar.
+- Atur → Privasi: kunci daftar tersembunyi (default nyala),
+  sembunyikan otomatis dari penyamaran (default nyala), dan
+  "Hapus semua bekas tersembunyi" dengan konfirmasi (daftar saja,
+  file fisik tetap; item aktif tersembunyi dibatalkan).
+
+## Verifikasi lokal
+
+- `./build.sh` bersih sukses; `apksigner verify` Verifies (v3,
+  1 signer, digest sama dengan v1.0.2); `zipalign -c -p 4` OK;
+  badging versionCode 4 / versionName 1.1.0; izin persis sama
+  (INTERNET, ACCESS_NETWORK_STATE, FOREGROUND_SERVICE,
+  FOREGROUND_SERVICE_DATA_SYNC, POST_NOTIFICATIONS).
+- Harness JVM logika murni **21 pass 0 fail**: matriks filter
+  tersembunyi (Semua/Mengunduh/Selesai/tab Selesai/Tersembunyi),
+  badge mengecualikan aktif tersembunyi, rename titik bolak-balik
+  termasuk nama ber-spasi, plus regresi segmen/persen/mesin pencari.
+- Belum teruji di HP asli: BiometricPrompt, rename MediaStore file
+  2,1 GB, dan notifikasi generik perlu tes Nata di Galaxy A56.

@@ -99,14 +99,24 @@ class DownloadService : Service() {
             val pct = first.percent()
             val eta = if (first.size > 0)
                 Util.formatEta(first.size - first.downloaded(), first.speedBps) else "—"
-            builder.setContentTitle(first.name)
-                .setContentText(
-                    (if (pct >= 0) "$pct% • " else "") +
-                        "${Util.formatBytes(first.downloaded())}" +
-                        (if (first.size > 0) " / ${Util.formatBytes(first.size)}" else "") +
-                        " • ${Util.formatSpeed(first.speedBps)} • sisa $eta" +
-                        if (active.size > 1) " • +${active.size - 1} lainnya" else ""
-                )
+            if (first.hiddenFromList) {
+                // Privasi: tanpa nama file/link, persen + kecepatan saja.
+                builder.setContentTitle("Mengunduh file")
+                    .setContentText(
+                        (if (pct >= 0) "$pct% • " else "") +
+                            "${Util.formatSpeed(first.speedBps)} • sisa $eta" +
+                            if (active.size > 1) " • +${active.size - 1} lainnya" else ""
+                    )
+            } else {
+                builder.setContentTitle(first.name)
+                    .setContentText(
+                        (if (pct >= 0) "$pct% • " else "") +
+                            "${Util.formatBytes(first.downloaded())}" +
+                            (if (first.size > 0) " / ${Util.formatBytes(first.size)}" else "") +
+                            " • ${Util.formatSpeed(first.speedBps)} • sisa $eta" +
+                            if (active.size > 1) " • +${active.size - 1} lainnya" else ""
+                    )
+            }
             if (first.size > 0) {
                 builder.setProgress(100, pct.coerceIn(0, 100), false)
             } else {

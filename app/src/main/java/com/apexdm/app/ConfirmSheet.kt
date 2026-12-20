@@ -47,19 +47,23 @@ object DownloadConfirm {
     fun show(activity: Activity, p: Ui.Palette, manager: Manager,
              url: String, headers: Engine.Headers = Engine.Headers(),
              nameHint: String? = null,
+             defaultHiddenFromList: Boolean = false,
              onDone: (Boolean) -> Unit = {}) {
-        Session(activity, p, manager, url, headers, nameHint, onDone).show()
+        Session(activity, p, manager, url, headers, nameHint,
+            defaultHiddenFromList, onDone).show()
     }
 
     /** Banyak link: konfirmasi satu per satu, Batal melewati link itu. */
     fun showSequential(activity: Activity, p: Ui.Palette, manager: Manager,
                        urls: List<String>,
                        headers: Engine.Headers = Engine.Headers(),
+                       defaultHiddenFromList: Boolean = false,
                        onAllDone: (Int) -> Unit = {}) {
         var added = 0
         fun next(i: Int) {
             if (i >= urls.size) { onAllDone(added); return }
-            show(activity, p, manager, urls[i], headers) { ok ->
+            show(activity, p, manager, urls[i], headers,
+                defaultHiddenFromList = defaultHiddenFromList) { ok ->
                 if (ok) added++
                 next(i + 1)
             }
@@ -74,6 +78,7 @@ object DownloadConfirm {
         private val initialUrl: String,
         private val headers: Engine.Headers,
         nameHint: String?,
+        defaultHiddenFromList: Boolean,
         private val onDone: (Boolean) -> Unit
     ) {
         private fun dp(v: Int) = Ui.dp(activity, v)
@@ -92,6 +97,7 @@ object DownloadConfirm {
         private var nightOnly: Boolean = manager.prefs.nightOnly
         private var retry: Boolean = true
         private var hidden: Boolean = false
+        private var hiddenFromList: Boolean = defaultHiddenFromList
 
         private lateinit var sheet: Ui.Sheet
         private lateinit var urlInput: EditText
@@ -368,6 +374,31 @@ object DownloadConfirm {
             hiddenRow.addView(hiddenSwitch)
             hiddenRow.setOnClickListener { hiddenSwitch.isChecked = !hiddenSwitch.isChecked }
             advancedBody.addView(hiddenRow)
+            // Sembunyikan bekasnya dari daftar download (file tetap ada).
+            val hideListRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(52)
+                setPadding(0, dp(4), 0, dp(4))
+            }
+            val hideListTexts = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+            hideListTexts.addView(Ui.text(activity, "Sembunyikan dari daftar", 16f,
+                p.onSurface, medium = true))
+            hideListTexts.addView(Ui.text(activity,
+                "Tidak muncul di daftar download, notifikasi generik",
+                13f, p.onSurfaceVariant).apply { setPadding(0, dp(2), 0, 0) })
+            hideListRow.addView(hideListTexts, LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val hideListSwitch = Ui.switch(activity, p, hiddenFromList) {
+                hiddenFromList = it
+            }
+            hideListRow.addView(hideListSwitch)
+            hideListRow.setOnClickListener {
+                hideListSwitch.isChecked = !hideListSwitch.isChecked
+            }
+            advancedBody.addView(hideListRow)
 
             // ---- Tombol footer lengket: Batal / Tambah / Mulai
             val footer = LinearLayout(activity).apply {
@@ -563,13 +594,18 @@ object DownloadConfirm {
                 wifiOnly = wifiOnly,
                 nightOnly = nightOnly,
                 retry = retry,
-                hidden = hidden
+                hidden = hidden,
+                hiddenFromList = hiddenFromList
             )
             manager.addConfigured(probe?.finalUrl ?: url, headers, options, startNow)
             finished = true
             sheet.dismiss()
-            toast(if (startNow) "Mulai mengunduh: $name"
-                  else "Masuk antrean (jeda): $name")
+            toast(when {
+                hiddenFromList && startNow -> "Mulai mengunduh file tersembunyi."
+                hiddenFromList -> "Masuk antrean tersembunyi (jeda)."
+                startNow -> "Mulai mengunduh: $name"
+                else -> "Masuk antrean (jeda): $name"
+            })
             onDone(true)
         }
     }

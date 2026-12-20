@@ -537,7 +537,8 @@ class BrowserView(
         // Semua jalur browser (cegat file, media, sumber daya, tekan lama)
         // lewat sheet konfirmasi "Unduh berkas" dulu.
         DownloadConfirm.show(activity, p(), manager, url,
-            headersFor(tab, url, userAgent), nameHint = name) { added ->
+            headersFor(tab, url, userAgent), nameHint = name,
+            defaultHiddenFromList = incognito && prefs.autoHideIncognito) { added ->
             if (added) onDownloadQueued()
         }
     }
@@ -835,7 +836,8 @@ class BrowserView(
             showTab(tabs.size - 1, loadIfNeeded = true)
         }
         sheet.item(R.drawable.ic_download, "Antre unduh semua") {
-            DownloadConfirm.showSequential(activity, p(), manager, urls) { added ->
+            DownloadConfirm.showSequential(activity, p(), manager, urls,
+                defaultHiddenFromList = incognito && prefs.autoHideIncognito) { added ->
                 if (added > 0) {
                     toast("$added link masuk antrean.")
                     onDownloadQueued()

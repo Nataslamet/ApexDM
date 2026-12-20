@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 object Engine {
 
-    const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14; Mobile) ApexDM/1.0.1"
+    const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14; Mobile) ApexDM/1.1.0"
     private const val CONNECT_TIMEOUT = 20_000
     private const val READ_TIMEOUT = 30_000
     private const val MAX_REDIRECTS = 6
@@ -173,11 +173,16 @@ object Engine {
         job.partFile.parentFile?.mkdirs()
         val multi = job.ranges && job.size > 0
         if (job.segments.isEmpty()) {
-            job.segments = when {
+            // PENTING: isi list yang sama, jangan ganti referensi. Manager/UI
+            // memegang list ini (item.segments); menggantinya membuat UI dan
+            // penyimpanan membaca list lama yang kosong -> progres tampil 0 B
+            // padahal byte mengalir (bug v1.0.1 pada file besar).
+            val planned = when {
                 multi -> Util.planSegments(job.size, job.connections)
                 job.size > 0 -> mutableListOf(Util.Segment(0, job.size - 1))
                 else -> mutableListOf(Util.Segment(0, -1))
             }
+            job.segments.addAll(planned)
         }
         if (!job.ranges) {
             val have = Util.totalDownloaded(job.segments)
@@ -196,6 +201,23 @@ object Engine {
             }
         } else if (!job.partFile.exists()) job.partFile.createNewFile()
 
+        // Laporkan posisi awal (segmen baru terencana / resume) supaya UI dan
+        // penyimpanan langsung konsisten, lalu batasi laporan berikutnya
+        // ±2x/detik: byte parsial di dalam chunk tetap terbaca live dari
+        // seg.downloaded, tapi UI/notifikasi tidak dibanjiri tiap buffer.
+        listener.onProgress(Util.totalDownloaded(job.segments))
+        val lastReport = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+        val reporting = object : Listener {
+            override fun onProgress(downloadedTotal: Long) {
+                val now = System.currentTimeMillis()
+                val prev = lastReport.get()
+                if (now - prev >= 500 && lastReport.compareAndSet(prev, now)) {
+                    listener.onProgress(downloadedTotal)
+                }
+            }
+            override fun onNote(note: String) = listener.onNote(note)
+        }
+
         val pending = job.segments.filter { !it.isComplete() }
         val next = AtomicInteger(0)
         val failure = AtomicReference<IOException?>(null)
@@ -206,7 +228,7 @@ object Engine {
                     val i = next.getAndIncrement()
                     if (i >= pending.size) break
                     try {
-                        downloadSegment(job, pending[i], control, listener, limiter)
+                        downloadSegment(job, pending[i], control, reporting, limiter)
                     } catch (e: IOException) {
                         if (!control.stopped()) {
                             failure.compareAndSet(null, e)
@@ -226,6 +248,8 @@ object Engine {
                 }
             }
         }
+        // Angka akhir yang persis (termasuk saat pause) untuk UI + simpan.
+        listener.onProgress(Util.totalDownloaded(job.segments))
         if (control.cancelRequested) return Result.CANCELLED
         if (control.pauseRequested) return Result.PAUSED
         failure.get()?.let { throw it }

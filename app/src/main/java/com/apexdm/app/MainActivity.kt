@@ -3,6 +3,9 @@ package com.apexdm.app
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.KeyguardManager
+import android.hardware.biometrics.BiometricPrompt
+import android.os.CancellationSignal
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -37,6 +40,8 @@ class MainActivity : Activity() {
     private var detailItemId: String? = null
 
     private var filterChip = "Semua"
+    /** Daftar tersembunyi sudah dibuka kuncinya di sesi ini. */
+    private var hiddenUnlocked = false
     private var categoryChip = "Semua"
     private var searchQuery = ""
     private var sortMode = 0 // 0 terbaru, 1 nama, 2 ukuran, 3 status
@@ -83,7 +88,23 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         manager.pump()
-        if (currentTab == TAB_HOME) render()
+        // Detail item tersembunyi tidak boleh tetap tampil setelah terkunci.
+        val detail = detailItemId?.let { manager.item(it) }
+        if (detail != null && detail.hiddenFromList && !hiddenUnlocked) {
+            detailItemId = null
+            render()
+        } else if (currentTab == TAB_HOME) render()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Aplikasi ke background: kunci lagi daftar tersembunyi.
+        lockHidden()
+    }
+
+    private fun lockHidden() {
+        hiddenUnlocked = false
+        if (filterChip == "Tersembunyi") filterChip = "Semua"
     }
 
     @Deprecated("Deprecated in Java")
@@ -178,7 +199,7 @@ class MainActivity : Activity() {
             }
             pill.addView(iv, FrameLayout.LayoutParams(dp(56), dp(32)))
             // Badge jumlah download aktif di tab Download
-            val active = manager.activeCount()
+            val active = manager.visibleActiveCount()
             if (tab == TAB_DOWNLOAD && active > 0) {
                 val badge = Ui.badge(this, p, active.toString(),
                     0xFFD93A5E.toInt(), Color.WHITE)
@@ -209,6 +230,7 @@ class MainActivity : Activity() {
     }
 
     private fun showTab(tab: Int) {
+        if (tab != TAB_DOWNLOAD) lockHidden()
         currentTab = tab
         render()
     }
@@ -301,7 +323,7 @@ class MainActivity : Activity() {
 
     private fun homeScreen(): View {
         val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val active = manager.activeCount()
+        val active = manager.visibleActiveCount()
         outer.addView(header("ApexDM",
             if (active > 0) "$active download jalan" else "Downloader file besar + browser"))
         val (scroll, column) = scrollColumn()
@@ -383,8 +405,8 @@ class MainActivity : Activity() {
         }
 
         // Ringkasan
-        val done = manager.items.count { it.status == Status.DONE }
-        val totalBytes = manager.items.filter { it.status == Status.DONE }
+        val done = manager.items.count { it.status == Status.DONE && !it.hiddenFromList }
+        val totalBytes = manager.items.filter { it.status == Status.DONE && !it.hiddenFromList }
             .sumOf { maxOf(0, it.size) }
         val stats = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -413,7 +435,7 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         column.addView(actions)
 
-        val recent = manager.items.take(3)
+        val recent = manager.items.filter { !it.hiddenFromList }.take(3)
         if (recent.isNotEmpty()) {
             column.addView(Ui.text(this, "Terakhir", 18f, p.onSurface, bold = true).apply {
                 setPadding(dp(4), dp(22), 0, dp(10))
@@ -452,7 +474,11 @@ class MainActivity : Activity() {
     private fun listScreen(doneOnly: Boolean): View {
         val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         outer.addView(header(if (doneOnly) "Selesai" else "Download",
-            if (doneOnly) "File yang sudah terunduh" else "Antrean dan yang sedang jalan"))
+            when {
+                doneOnly -> "File yang sudah terunduh"
+                filterChip == "Tersembunyi" -> "Bekas download tersembunyi"
+                else -> "Antrean dan yang sedang jalan"
+            }))
 
         // Cari + urut
         val searchRow = LinearLayout(this).apply {
@@ -493,11 +519,15 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(2), dp(16), dp(8))
         }
         val statusChips = if (doneOnly) listOf("Selesai")
-                          else listOf("Semua", "Mengunduh", "Selesai")
+                          else listOf("Semua", "Mengunduh", "Selesai", "Tersembunyi")
         for (label in statusChips) {
             val selected = (if (doneOnly) "Selesai" else filterChip) == label
             chipsRow.addView(Ui.chip(this, p, label, selected) {
-                filterChip = label; render()
+                if (label == "Tersembunyi") openHiddenList()
+                else {
+                    if (filterChip == "Tersembunyi") lockHidden()
+                    filterChip = label; render()
+                }
             }, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(8) })
@@ -529,12 +559,9 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         var items = manager.items.filter { item ->
-            val statusOk = when {
-                doneOnly -> item.status == Status.DONE
-                filterChip == "Mengunduh" -> item.status != Status.DONE
-                filterChip == "Selesai" -> item.status == Status.DONE
-                else -> true
-            }
+            val statusOk = Util.matchesListFilter(
+                item.hiddenFromList, filterChip,
+                item.status == Status.DONE, doneOnly)
             val catOk = categoryChip == "Semua" || item.category() == categoryChip
             val queryOk = searchQuery.isBlank() ||
                 item.name.contains(searchQuery, ignoreCase = true)
@@ -548,8 +575,12 @@ class MainActivity : Activity() {
         }
         if (items.isEmpty()) {
             column.addView(Ui.text(this,
-                if (doneOnly) "Belum ada file selesai.\nHasil download akan muncul di sini."
-                else "Belum ada download.\nTempel link di Beranda atau buka Browser.",
+                when {
+                    doneOnly -> "Belum ada file selesai.\nHasil download akan muncul di sini."
+                    filterChip == "Tersembunyi" ->
+                        "Tidak ada bekas download tersembunyi.\nSembunyikan dari menu titik tiga per item."
+                    else -> "Belum ada download.\nTempel link di Beranda atau buka Browser."
+                },
                 16f, p.onSurfaceVariant).apply {
                 gravity = Gravity.CENTER
                 setPadding(dp(20), dp(48), dp(20), dp(20))
@@ -774,6 +805,16 @@ class MainActivity : Activity() {
             toast("Link disalin.")
         }
         sheet.divider()
+        if (item.hiddenFromList) {
+            sheet.item(R.drawable.ic_eye, "Tampilkan lagi") {
+                toast(manager.showInList(item))
+                render(preserveScroll = true)
+            }
+        } else {
+            sheet.item(R.drawable.ic_eye_off, "Sembunyikan dari daftar") {
+                hideItem(item)
+            }
+        }
         sheet.item(R.drawable.ic_trash, "Hapus dari daftar", danger = true) {
             confirmDelete(item, deleteFile = false)
         }
@@ -799,6 +840,90 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Batal", null)
             .show()
+    }
+
+    /** Sembunyikan item; item selesai ditawari sekalian file fisiknya. */
+    private fun hideItem(item: Item) {
+        if (item.status != Status.DONE || item.savedUri == null) {
+            toast(manager.hideFromList(item, hideFile = false))
+            if (detailItemId == item.id) detailItemId = null
+            render(preserveScroll = true)
+            return
+        }
+        val sheet = Ui.sheet(this, p, "Sembunyikan download",
+            item.name.take(70))
+        sheet.item(R.drawable.ic_eye_off, "Sembunyikan daftar saja",
+            "Hilang dari daftar, file tetap terlihat di folder") {
+            toast(manager.hideFromList(item, hideFile = false))
+            if (detailItemId == item.id) detailItemId = null
+            render(preserveScroll = true)
+        }
+        sheet.item(R.drawable.ic_eye_off, "Sembunyikan daftar + file",
+            "Nama file diawali titik, tidak muncul di galeri/file manager") {
+            toast(manager.hideFromList(item, hideFile = true))
+            if (detailItemId == item.id) detailItemId = null
+            render(preserveScroll = true)
+        }
+        sheet.show()
+    }
+
+    /** Buka filter Tersembunyi, dengan kunci perangkat bila diaktifkan. */
+    private fun openHiddenList() {
+        if (!manager.prefs.lockHiddenList || hiddenUnlocked) {
+            hiddenUnlocked = true
+            filterChip = "Tersembunyi"
+            render()
+            return
+        }
+        val kg = getSystemService(KeyguardManager::class.java)
+        if (kg == null || !kg.isDeviceSecure) {
+            AlertDialog.Builder(this)
+                .setTitle("Perangkat belum terkunci")
+                .setMessage(
+                    "HP ini belum punya PIN/pola/password atau sidik jari, " +
+                    "jadi daftar tersembunyi tidak bisa dikunci. " +
+                    "Siapa pun yang membuka ApexDM bisa melihatnya. " +
+                    "Aktifkan kunci layar di Pengaturan Android untuk perlindungan.")
+                .setPositiveButton("Tetap masuk") { _, _ ->
+                    hiddenUnlocked = true
+                    filterChip = "Tersembunyi"
+                    render()
+                }
+                .setNegativeButton("Batal", null)
+                .show()
+            return
+        }
+        val prompt = BiometricPrompt.Builder(this)
+            .setTitle("Daftar tersembunyi")
+            .setSubtitle("Verifikasi untuk melihat bekas download tersembunyi")
+            .apply {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    setAllowedAuthenticators(
+                        android.hardware.biometrics.BiometricManager.Authenticators
+                            .BIOMETRIC_WEAK or
+                        android.hardware.biometrics.BiometricManager.Authenticators
+                            .DEVICE_CREDENTIAL)
+                } else {
+                    @Suppress("DEPRECATION")
+                    setDeviceCredentialAllowed(true)
+                }
+            }
+            .build()
+        prompt.authenticate(CancellationSignal(), mainExecutor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(
+                    result: BiometricPrompt.AuthenticationResult?) {
+                    hiddenUnlocked = true
+                    filterChip = "Tersembunyi"
+                    render()
+                }
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                    // 10=user canceled, 13=negative button, 5=canceled
+                    if (errorCode != 10 && errorCode != 13 && errorCode != 5) {
+                        toast("Verifikasi gagal: ${errString ?: "coba lagi"}")
+                    }
+                }
+            })
     }
 
     // --------------------------------------------------------------- detail
@@ -957,7 +1082,7 @@ class MainActivity : Activity() {
 
     private fun settingsScreen(): View {
         val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        outer.addView(header("Pengaturan", "ApexDM v1.0.1"))
+        outer.addView(header("Pengaturan", "ApexDM v1.1.0"))
         val (scroll, column) = scrollColumn()
         outer.addView(scroll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -1091,6 +1216,42 @@ class MainActivity : Activity() {
             }.start()
         }
 
+        section("PRIVASI")
+        val privCard = card()
+        privCard.addView(Ui.switchRow(this, p, "Kunci daftar tersembunyi",
+            "Minta sidik jari/PIN untuk membuka filter Tersembunyi",
+            prefs.lockHiddenList) { v ->
+            prefs.lockHiddenList = v
+            if (v) lockHidden()
+        })
+        privCard.addView(Ui.divider(this, p))
+        privCard.addView(Ui.switchRow(this, p, "Sembunyikan dari penyamaran",
+            "Download dari tab penyamaran otomatis tersembunyi dari daftar",
+            prefs.autoHideIncognito) { v ->
+            prefs.autoHideIncognito = v
+        })
+        privCard.addView(Ui.divider(this, p))
+        val hiddenCount = manager.items.count { it.hiddenFromList }
+        choiceRow(privCard, "Hapus semua bekas tersembunyi",
+            if (hiddenCount == 0) "Kosong" else "$hiddenCount item") {
+            if (hiddenCount == 0) {
+                toast("Tidak ada bekas tersembunyi.")
+            } else {
+                AlertDialog.Builder(this)
+                    .setTitle("Hapus bekas tersembunyi?")
+                    .setMessage(
+                        "$hiddenCount item tersembunyi dihapus dari daftar. " +
+                        "File fisiknya tetap ada di folder tujuan.")
+                    .setPositiveButton("Hapus") { _, _ ->
+                        val n = manager.clearHiddenHistory()
+                        toast("$n bekas tersembunyi dihapus dari daftar.")
+                        render()
+                    }
+                    .setNegativeButton("Batal", null)
+                    .show()
+            }
+        }
+
         section("TAMPILAN")
         val uiCard = card()
         val themeLabels = arrayOf("Ikuti sistem", "Terang", "Gelap")
@@ -1113,7 +1274,7 @@ class MainActivity : Activity() {
 
         section("TENTANG")
         val aboutCard = card()
-        choiceRow(aboutCard, "Versi", "1.0.1") { }
+        choiceRow(aboutCard, "Versi", "1.1.0") { }
         aboutCard.addView(Ui.divider(this, p))
         choiceRow(aboutCard, "Cek update GitHub", "Periksa") { checkUpdate() }
         aboutCard.addView(Ui.divider(this, p))
@@ -1160,7 +1321,7 @@ class MainActivity : Activity() {
                     }
                     message = when {
                         tag.isNullOrBlank() -> "Tidak ada rilis ditemukan."
-                        tag.removePrefix("v") == "1.0.1" ->
+                        tag.removePrefix("v") == "1.1.0" ->
                             "Kamu sudah memakai versi terbaru ($tag)."
                         apkUrl != null -> "Update $tag tersedia. Unduh APK-nya sekarang?"
                         else -> "Rilis $tag ada, tapi tanpa file APK."
@@ -1174,7 +1335,7 @@ class MainActivity : Activity() {
                     .setTitle("Update ApexDM")
                     .setMessage(message)
                     .setNegativeButton("Tutup", null)
-                if (apkUrl != null && tag?.removePrefix("v") != "1.0.1") {
+                if (apkUrl != null && tag?.removePrefix("v") != "1.1.0") {
                     builder.setPositiveButton("Unduh update") { _, _ ->
                         manager.add(apkUrl!!, nameHint = "ApexDM-$tag.apk")
                         toast("Update masuk antrean. Selesai unduh, ketuk file untuk install.")

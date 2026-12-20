@@ -84,6 +84,38 @@ object Util {
 
     fun totalDownloaded(segments: List<Segment>): Long = segments.sumOf { it.downloaded }
 
+    // ---------------------------------------------------------- privasi
+
+    /**
+     * Item tampil di daftar untuk filter status tertentu?
+     * Item tersembunyi HANYA tampil di filter "Tersembunyi"; filter lain
+     * (Semua/Mengunduh/Selesai, termasuk tab Selesai) tidak pernah
+     * menampilkannya, jadi pencarian di sana juga tidak menemukannya.
+     */
+    fun matchesListFilter(hiddenFromList: Boolean, filter: String,
+                          done: Boolean, doneOnly: Boolean = false): Boolean {
+        if (filter == "Tersembunyi") return hiddenFromList
+        if (hiddenFromList) return false
+        return when {
+            doneOnly -> done
+            filter == "Mengunduh" -> !done
+            filter == "Selesai" -> done
+            else -> true
+        }
+    }
+
+    /** Badge nav: hanya download aktif yang tidak tersembunyi. */
+    fun visibleActiveCount(flags: List<Pair<Boolean, Boolean>>): Int =
+        flags.count { (active, hiddenFromList) -> active && !hiddenFromList }
+
+    /** Nama file tersembunyi fisik: diawali titik (tidak dobel). */
+    fun hiddenFileName(name: String): String =
+        if (name.startsWith(".")) name else ".$name"
+
+    /** Kebalikan [hiddenFileName]: buang satu titik di depan. */
+    fun shownFileName(name: String): String =
+        if (name.startsWith(".")) name.drop(1) else name
+
     // ---------------------------------------------------------- nama file
 
     private val CD_STAR = Regex("filename\\*\\s*=\\s*([^;]+)", RegexOption.IGNORE_CASE)

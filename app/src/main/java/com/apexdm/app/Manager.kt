@@ -2,6 +2,10 @@ package com.apexdm.app
 
 import android.content.ContentValues
 import android.content.Context
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -48,6 +52,10 @@ class Manager private constructor(private val app: Context) {
     fun item(id: String): Item? = items.firstOrNull { it.id == id }
     fun activeCount(): Int = items.count { it.isActive() }
 
+    /** Untuk badge nav: download aktif tersembunyi tidak dihitung. */
+    fun visibleActiveCount(): Int =
+        Util.visibleActiveCount(items.map { it.isActive() to it.hiddenFromList })
+
     @Synchronized
     fun add(url: String, headers: Engine.Headers = Engine.Headers(),
             nameHint: String? = null, startNow: Boolean = true): Item =
@@ -71,6 +79,7 @@ class Manager private constructor(private val app: Context) {
             nightOnly = options.nightOnly,
             retry = options.retry,
             hidden = options.hidden,
+            hiddenFromList = options.hiddenFromList,
             status = if (startNow) Status.QUEUED else Status.PAUSED
         )
         items.add(0, item)
@@ -93,6 +102,83 @@ class Manager private constructor(private val app: Context) {
         item.status = Status.QUEUED
         persist(force = true); notifyChanged(force = true)
         pump()
+    }
+
+    /**
+     * Sembunyikan bekas download dari daftar. [hideFile] sekalian mengganti
+     * nama file fisik jadi diawali titik via MediaStore. Mengembalikan
+     * pesan hasil (jujur bila rename gagal; item tetap tersembunyi).
+     */
+    fun hideFromList(item: Item, hideFile: Boolean): String {
+        item.hiddenFromList = true
+        var msg = "Disembunyikan dari daftar."
+        if (hideFile) {
+            msg = when {
+                item.savedUri == null ->
+                    "Disembunyikan dari daftar. File fisik tidak ditemukan, jadi tidak ikut disembunyikan."
+                item.hidden || (item.savedName?.startsWith(".") == true) -> {
+                    item.hidden = true
+                    "Disembunyikan dari daftar dan file."
+                }
+                renameSaved(item, Util.hiddenFileName(item.savedName ?: item.name)) -> {
+                    item.hidden = true
+                    "Disembunyikan dari daftar dan file."
+                }
+                else ->
+                    "Disembunyikan dari daftar, tapi file gagal disembunyikan (rename ditolak sistem)."
+            }
+        }
+        persist(force = true); notifyChanged(force = true)
+        return msg
+    }
+
+    /** Tampilkan lagi di daftar; nama file titik dikembalikan aslinya. */
+    fun showInList(item: Item): String {
+        item.hiddenFromList = false
+        var msg = "Ditampilkan lagi di daftar."
+        val saved = item.savedName
+        if (item.hidden && item.savedUri != null && saved != null && saved.startsWith(".")) {
+            if (renameSaved(item, Util.shownFileName(saved))) {
+                item.hidden = false
+                msg = "Ditampilkan lagi, nama file dikembalikan."
+            } else {
+                msg = "Ditampilkan lagi di daftar, tapi nama file gagal dikembalikan (masih diawali titik)."
+            }
+        } else if (item.hidden && item.savedUri == null) {
+            // Belum terbit ke Download (masih mengunduh): batalkan rencana titik.
+            item.hidden = false
+        }
+        persist(force = true); notifyChanged(force = true)
+        return msg
+    }
+
+    /** Ganti DISPLAY_NAME file tersimpan; savedName disegarkan dari MediaStore. */
+    private fun renameSaved(item: Item, newName: String): Boolean {
+        val uri = item.savedUri?.let { android.net.Uri.parse(it) } ?: return false
+        return try {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, newName)
+            }
+            if (app.contentResolver.update(uri, values, null, null) <= 0) return false
+            app.contentResolver.query(uri,
+                arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) item.savedName = c.getString(0)
+            }
+            item.savedName == newName
+        } catch (e: Exception) { false }
+    }
+
+    /** Hapus semua bekas tersembunyi dari daftar saja; file fisik tetap. */
+    fun clearHiddenHistory(): Int {
+        val targets = items.filter { it.hiddenFromList }
+        for (item in targets) {
+            controls[item.id]?.requestCancel()
+            store.partFile(item).delete()
+        }
+        items.removeAll(targets.toSet())
+        persist(force = true); notifyChanged(force = true)
+        pump()
+        return targets.size
     }
 
     fun cancelAndDelete(item: Item, deleteFile: Boolean) {
@@ -188,13 +274,18 @@ class Manager private constructor(private val app: Context) {
                 )
                 val result = Engine.download(job, control, object : Engine.Listener {
                     override fun onProgress(downloadedTotal: Long) {
-                        val now = System.currentTimeMillis()
-                        val dt = now - lastTime
-                        if (dt >= 500) {
-                            val inst = (downloadedTotal - lastBytes) * 1000.0 / dt
-                            item.speedBps = if (item.speedBps <= 0) inst
-                                            else item.speedBps * 0.6 + inst * 0.4
-                            lastBytes = downloadedTotal; lastTime = now
+                        // downloadedTotal = byte live semua segmen (termasuk
+                        // parsial di dalam chunk); angka yang sama dipakai UI,
+                        // notifikasi, ETA, dan yang disimpan berkala di bawah.
+                        synchronized(item) {
+                            val now = System.currentTimeMillis()
+                            val dt = now - lastTime
+                            if (dt >= 500 && downloadedTotal >= lastBytes) {
+                                val inst = (downloadedTotal - lastBytes) * 1000.0 / dt
+                                item.speedBps = if (item.speedBps <= 0) inst
+                                                else item.speedBps * 0.6 + inst * 0.4
+                                lastBytes = downloadedTotal; lastTime = now
+                            }
                         }
                         persist(); notifyChanged()
                     }
@@ -244,6 +335,37 @@ class Manager private constructor(private val app: Context) {
         item.status = Status.DONE
         item.finishedAt = System.currentTimeMillis()
         item.error = null
+        notifyDone(item)
+    }
+
+    /** Notifikasi selesai; item tersembunyi generik, tanpa nama/link. */
+    private fun notifyDone(item: Item) {
+        try {
+            val nm = app.getSystemService(NotificationManager::class.java) ?: return
+            if (nm.getNotificationChannel("apexdm_downloads") == null) {
+                nm.createNotificationChannel(NotificationChannel(
+                    "apexdm_downloads", "Download ApexDM",
+                    NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "Progres download file"
+                })
+            }
+            val open = PendingIntent.getActivity(app, 3,
+                Intent(app, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_DOWNLOAD)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val notif = Notification.Builder(app, "apexdm_downloads")
+                .setSmallIcon(R.drawable.ic_stat_download)
+                .setContentTitle(if (item.hiddenFromList) "Download selesai" else item.name)
+                .setContentText(
+                    if (item.hiddenFromList) "File tersimpan."
+                    else "Selesai • ${Util.formatBytes(item.size)}")
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build()
+            nm.notify(2000 + (item.id.hashCode() and 0x3FF), notif)
+        } catch (e: Exception) { }
     }
 
     /** Salin file parsial ke MediaStore Download/ApexDM/<kategori>. */

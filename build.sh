@@ -42,8 +42,8 @@ echo "== aapt2 compile+link =="
     --java build/gen \
     --min-sdk-version 29 \
     --target-sdk-version 34 \
-    --version-code 2 \
-    --version-name 1.0.1 \
+    --version-code 4 \
+    --version-name 1.1.0 \
     build/res.zip
 
 echo "== kotlinc =="
@@ -84,9 +84,9 @@ fi
     --ks "$KEYSTORE" --ks-key-alias apexdm \
     --ks-pass "pass:$(cat "$PASS_FILE")" \
     --key-pass "pass:$(cat "$PASS_FILE")" \
-    --out ApexDM-v1.0.1.apk build/aligned.apk
+    --out ApexDM-v1.1.0.apk build/aligned.apk
 
-"$BT/apksigner" verify --verbose ApexDM-v1.0.1.apk
-"$BT/zipalign" -c -p 4 ApexDM-v1.0.1.apk
-ls -l ApexDM-v1.0.1.apk
-sha256sum ApexDM-v1.0.1.apk
+"$BT/apksigner" verify --verbose ApexDM-v1.1.0.apk
+"$BT/zipalign" -c -p 4 ApexDM-v1.1.0.apk
+ls -l ApexDM-v1.1.0.apk
+sha256sum ApexDM-v1.1.0.apk

@@ -35,7 +35,10 @@ class Item(
     var wifiOnly: Boolean? = null,
     var nightOnly: Boolean? = null,
     var retry: Boolean = true,
+    /** File fisik disembunyikan: nama diawali titik di folder tujuan. */
     var hidden: Boolean = false,
+    /** Bekas download disembunyikan dari daftar (file tetap ada). */
+    var hiddenFromList: Boolean = false,
     @Volatile var speedBps: Double = 0.0
 ) {
     fun downloaded(): Long = Util.totalDownloaded(segments)
@@ -62,6 +65,7 @@ class Item(
         o.put("wifiOnly", wifiOnly ?: JSONObject.NULL)
         o.put("nightOnly", nightOnly ?: JSONObject.NULL)
         o.put("retry", retry); o.put("hidden", hidden)
+        o.put("hiddenFromList", hiddenFromList)
         val arr = JSONArray()
         for (s in segments) {
             val so = JSONObject()
@@ -93,7 +97,8 @@ class Item(
                 wifiOnly = if (o.isNull("wifiOnly")) null else o.optBoolean("wifiOnly"),
                 nightOnly = if (o.isNull("nightOnly")) null else o.optBoolean("nightOnly"),
                 retry = o.optBoolean("retry", true),
-                hidden = o.optBoolean("hidden", false)
+                hidden = o.optBoolean("hidden", false),
+                hiddenFromList = o.optBoolean("hiddenFromList", false)
             )
             it.status = try { Status.valueOf(o.optString("status", "PAUSED")) }
                         catch (e: Exception) { Status.PAUSED }
@@ -184,6 +189,14 @@ class Prefs(context: Context) {
         get() = sp.getInt("searchEngine", 0).coerceIn(0, Util.SEARCH_ENGINES.size - 1)
         set(v) = sp.edit().putInt("searchEngine",
             v.coerceIn(0, Util.SEARCH_ENGINES.size - 1)).apply()
+    /** Kunci daftar tersembunyi dengan sidik jari/PIN perangkat. */
+    var lockHiddenList: Boolean
+        get() = sp.getBoolean("lockHiddenList", true)
+        set(v) = sp.edit().putBoolean("lockHiddenList", v).apply()
+    /** Download dari tab penyamaran otomatis tersembunyi dari daftar. */
+    var autoHideIncognito: Boolean
+        get() = sp.getBoolean("autoHideIncognito", true)
+        set(v) = sp.edit().putBoolean("autoHideIncognito", v).apply()
     var adblockUpdatedAt: Long
         get() = sp.getLong("adblockUpdatedAt", 0)
         set(v) = sp.edit().putLong("adblockUpdatedAt", v).apply()
@@ -209,5 +222,6 @@ class DownloadOptions(
     var wifiOnly: Boolean? = null,
     var nightOnly: Boolean? = null,
     var retry: Boolean = true,
-    var hidden: Boolean = false
+    var hidden: Boolean = false,
+    var hiddenFromList: Boolean = false
 )
