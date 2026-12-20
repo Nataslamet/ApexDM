@@ -353,3 +353,26 @@ kalau aplikasi mati di tengah, progres bisa hilang.
 - **Belum teruji di HP asli**: pemutar (codec/gesture/background
   audio), ekstrak MediaStore file besar, parse+injeksi adblock di
   A56, dan rasa animasinya perlu tes Nata.
+
+# BUILD-RESULT — ApexDM v1.2.1
+
+- **Selesai:** 20 Des 2026 **14:57 WIB** (build ulang bersih setelah semua perbaikan masuk).
+- **APK:** `ApexDM-v1.2.1.apk` — **2.039.936 byte (±1,95 MB)**
+- **SHA-256:** `2cdd8324ac6aa262ea3198ee295e4c0d38a8abee65ecaa38aec578c70748150f`
+- **Package/versi:** `com.apexdm.app`, versionName 1.2.1, versionCode 6, izin tidak berubah, keystore sama persis v1.2.0 (digest signer identik `4ef706ce…`), install menimpa, data utuh.
+- **Verifikasi:** build bersih `./build.sh` sukses, `apksigner verify` Verifies v3 1 signer digest sama v1.2.0, `zipalign -c -p 4` OK, badging 1.2.1/6 izin sama. Belum teruji di A56 — checklist tes ulang di laporan.
+
+## Akar bug ghosting (video tes v1.2.0 di A56)
+
+Bukan tumpukan halaman: `render()` memang hanya memasang satu halaman. Akarnya animasi posisi/skala pada view berlatar transparan: `Ui.screenIn` mem-fade+scale SELURUH layar (0,985→1) dan `Ui.enter` menggeser kartu/chip (translationY) di atas latar transparan, meninggalkan jejak teks dobel/bergeser di A56 (judul "Pengaturan" menimpa "Download", label switch dobel). Animator lama juga tidak dibatalkan sebelum render ulang dan pill nav dianimasikan ulang tiap `buildNav()`.
+
+## Perbaikan v1.2.1
+
+- Transisi halaman dimatikan total (`screenIn` kini hanya reset transformasi); halaman baru tampil seketika.
+- `Ui.enter` hanya fade, tanpa translation/scale; cancel + reset sebelum mulai, alpha dipastikan 1 di akhir.
+- `render()`: batalkan animator seluruh pohon halaman lama + reset transformasi sebelum dilepas, halaman baru berlatar buram (`p.background`), `content` berlatar buram, invarian `check(content.childCount == 1)`.
+- Pill nav tidak lagi dianimasikan; switch `jumpDrawablesToCurrentState()` agar keadaan konsisten.
+- Splash: tema `values-v31` splash background selaras tema + ikon launcher; `Adblock.init` dipindah setelah UI tampil (parse filter memang sudah di background thread).
+- Kunci daftar tersembunyi dua tahap: sidik jari/wajah dulu (BIOMETRIC_WEAK saja + tombol "Pakai PIN"), PIN/password hanya fallback eksplisit, lockout, atau biometrik belum terdaftar/tidak tersedia — dengan dialog penjelasan jujur kenapa PIN yang diminta. Callback sukses dijaga di UI thread + activity tidak finishing/destroyed.
+- Penangkap log crash: uncaught handler menulis `filesDir/crash.txt`; Pengaturan > Tentang > "Log crash terakhir" (muncul bila ada) untuk lihat/salin/hapus log.
+- Adblock tidak diubah (terbukti jalan di HP: 114.187 aturan, 62 diblokir).

@@ -89,25 +89,45 @@ object Ui {
         return if (scale <= 0f) 0 else (ms * scale).toLong().coerceAtLeast(1)
     }
 
-    /** Masuk halus: fade + naik sedikit, dengan jeda stagger opsional. */
-    fun enter(view: View, index: Int = 0, riseDp: Int = 14) {
-        val d = dur(view.context, 260)
-        if (d == 0L) return
-        view.alpha = 0f
-        view.translationY = dp(view.context, riseDp).toFloat()
-        view.animate().alpha(1f).translationY(0f)
-            .setStartDelay(dur(view.context, (index.coerceAtMost(10) * 35).toLong()))
-            .setDuration(d).setInterpolator(DecelerateInterpolator()).start()
+    /** Reset total keadaan transformasi; dipanggil sebelum/sesudah animasi. */
+    fun resetTransform(view: View) {
+        view.animate().cancel()
+        view.alpha = 1f; view.scaleX = 1f; view.scaleY = 1f
+        view.translationX = 0f; view.translationY = 0f
     }
 
-    /** Transisi layar: fade + scale lembut dari 0.98. */
-    fun screenIn(view: View) {
-        val d = dur(view.context, 220)
-        if (d == 0L) return
-        view.alpha = 0f; view.scaleX = 0.985f; view.scaleY = 0.985f
-        view.animate().alpha(1f).scaleX(1f).scaleY(1f)
-            .setDuration(d).setInterpolator(DecelerateInterpolator()).start()
+    /** Batalkan animator view dan semua anaknya, lalu reset transformasi. */
+    fun cancelTree(view: View) {
+        resetTransform(view)
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) cancelTree(view.getChildAt(i))
+        }
     }
+
+    /**
+     * Masuk halus: HANYA fade, tanpa translation/scale. Menggeser/menskala
+     * view berlatar transparan di atas halaman lain meninggalkan jejak
+     * ghosting teks di sebagian perangkat (terbukti di A56 v1.2.0), jadi
+     * gerak posisi dilarang di permukaan daftar/halaman.
+     */
+    fun enter(view: View, index: Int = 0, riseDp: Int = 14) {
+        resetTransform(view)
+        val d = dur(view.context, 200)
+        if (d == 0L) return
+        view.alpha = 0f
+        view.animate().alpha(1f)
+            .setStartDelay(dur(view.context, (index.coerceAtMost(10) * 30).toLong()))
+            .setDuration(d).setInterpolator(DecelerateInterpolator())
+            .withEndAction { view.alpha = 1f }
+            .start()
+    }
+
+    /**
+     * Transisi halaman DIMATIKAN sejak v1.2.1: fade+scale seluruh layar
+     * menyebabkan ghosting (judul tab lama menimpa tab baru). Halaman baru
+     * tampil seketika di atas latar buram; animasi aman lain tetap jalan.
+     */
+    fun screenIn(view: View) = resetTransform(view)
 
     /** Tombol membal saat ditekan; tidak mengganggu klik/ripple. */
     fun pressBounce(view: View) {
@@ -118,12 +138,14 @@ object Ui {
                     if (d > 0) v.animate().scaleX(0.96f).scaleY(0.96f)
                         .setDuration(d).start()
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                MotionEvent.ACTION_UP -> {
                     val d = dur(v.context, 180)
                     if (d > 0) v.animate().scaleX(1f).scaleY(1f).setDuration(d)
-                        .setInterpolator(OvershootInterpolator(2.2f)).start()
+                        .setInterpolator(OvershootInterpolator(2.2f))
+                        .withEndAction { v.scaleX = 1f; v.scaleY = 1f }.start()
                     else { v.scaleX = 1f; v.scaleY = 1f }
                 }
+                MotionEvent.ACTION_CANCEL -> resetTransform(v)
             }
             false
         }
@@ -341,6 +363,7 @@ object Ui {
                 intArrayOf(p.primary, p.surfaceVariant)
             )
             setOnCheckedChangeListener { _, v -> onChange(v) }
+            jumpDrawablesToCurrentState()
         }
         row.addView(sw)
         row.setOnClickListener { sw.isChecked = !sw.isChecked }
@@ -489,6 +512,7 @@ object Ui {
                 arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
                 intArrayOf(p.primary, p.surfaceVariant))
             setOnCheckedChangeListener { _, v -> onChange(v) }
+            jumpDrawablesToCurrentState()
         }
     }
 

@@ -60,14 +60,46 @@ class MainActivity : Activity() {
     }
 
     private fun dp(v: Int) = Ui.dp(this, v)
+
+    /** Simpan log crash terakhir agar bisa disalin user dari Pengaturan. */
+    private fun installCrashLog() {
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, e ->
+            try {
+                val sw = java.io.StringWriter()
+                e.printStackTrace(java.io.PrintWriter(sw))
+                java.io.File(filesDir, "crash.txt").writeText(
+                    "ApexDM v1.2.1 crash ${java.util.Date()}\n" +
+                    "thread=${thread.name}\n$sw")
+            } catch (_: Exception) { }
+            prev?.uncaughtException(thread, e)
+        }
+    }
+
+    private fun showCrashLog() {
+        val f = java.io.File(filesDir, "crash.txt")
+        if (!f.exists()) { toast("Tidak ada log crash."); return }
+        val log = try { f.readText().take(6000) } catch (e: Exception) { "Gagal membaca log: $e" }
+        AlertDialog.Builder(this)
+            .setTitle("Log crash terakhir")
+            .setMessage(log)
+            .setPositiveButton("Salin log") { _, _ ->
+                val cm = getSystemService(ClipboardManager::class.java)
+                cm?.setPrimaryClip(ClipData.newPlainText("ApexDM crash log", log))
+                toast("Log crash disalin, tempel ke chat Muse.")
+            }
+            .setNeutralButton("Hapus log") { _, _ -> f.delete(); render() }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashLog()
         manager = Manager.get(this)
         p = Ui.palette(this, manager.prefs.themeMode, manager.prefs.accent)
         setTheme(if (p.dark) R.style.Theme_ApexDM_Dark else R.style.Theme_ApexDM)
-        Adblock.init(this)
         buildLayout()
         manager.listener = { runOnUiThread { onManagerChanged() } }
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -77,6 +109,8 @@ class MainActivity : Activity() {
         }
         handleIntent(intent, initial = true)
         showTab(intent?.getIntExtra(EXTRA_TAB, TAB_HOME) ?: TAB_HOME)
+        // Parse filter adblock di background setelah UI tampil (splash singkat).
+        Adblock.init(this)
         manager.pump()
     }
 
@@ -158,7 +192,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(p.background)
         }
-        content = FrameLayout(this)
+        content = FrameLayout(this).apply { setBackgroundColor(p.background) }
         root.addView(content, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         navBar = LinearLayout(this).apply {
@@ -210,7 +244,6 @@ class MainActivity : Activity() {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
             }
-            if (selected) Ui.enter(pill, 0, riseDp = 4)
             cell.addView(pill)
             cell.addView(Ui.text(this, label, 12f,
                 if (selected) p.onSurface else p.onSurfaceVariant,
@@ -259,6 +292,10 @@ class MainActivity : Activity() {
 
     private fun render(preserveScroll: Boolean = false) {
         val scrollY = if (preserveScroll) listScroll?.scrollY ?: 0 else 0
+        // Invarian anti-ghosting: batalkan semua animator halaman lama dan
+        // reset transformasinya SEBELUM dilepas, lalu pasang tepat SATU
+        // halaman baru berlatar buram. Tidak ada halaman lama yang tertinggal.
+        for (i in 0 until content.childCount) Ui.cancelTree(content.getChildAt(i))
         content.removeAllViews()
         val detail = detailItemId?.let { manager.item(it) }
         val view = when {
@@ -271,9 +308,11 @@ class MainActivity : Activity() {
             currentTab == TAB_DONE -> listScreen(doneOnly = true)
             else -> settingsScreen()
         }
+        if (view.background == null) view.setBackgroundColor(p.background)
+        Ui.resetTransform(view)
         content.addView(view, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        if (!preserveScroll && animateNextRender) Ui.screenIn(view)
+        check(content.childCount == 1) { "content harus berisi tepat satu halaman" }
         animateNextRender = true
         if (preserveScroll && scrollY > 0) {
             listScroll?.post { listScroll?.scrollTo(0, scrollY) }
@@ -965,14 +1004,92 @@ class MainActivity : Activity() {
                 .show()
             return
         }
+        // Sidik jari/wajah SELALU diminta lebih dulu. PIN/password hanya
+        // fallback eksplisit (tombol "Pakai PIN") atau bila biometrik memang
+        // tidak tersedia/terdaftar, dengan penjelasan jujur ke pengguna.
+        val bm = getSystemService(android.hardware.biometrics.BiometricManager::class.java)
+        val canBio = if (Build.VERSION.SDK_INT >= 30 && bm != null) {
+            bm.canAuthenticate(
+                android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK)
+        } else android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS
+        when (canBio) {
+            android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS ->
+                promptBiometricFirst()
+            android.hardware.biometrics.BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ->
+                explainThenPin(
+                    "Sidik jari/wajah belum terdaftar di HP ini, jadi yang " +
+                    "diminta PIN/password kunci layar. Daftarkan sidik jari " +
+                    "di Pengaturan Android > Biometrik bila ingin membuka " +
+                    "daftar ini dengan sidik jari.")
+            else -> explainThenPin(
+                "Biometrik tidak tersedia di HP ini saat ini, jadi yang " +
+                "diminta PIN/password kunci layar.")
+        }
+    }
+
+    private fun unlockHiddenAndRender() {
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            hiddenUnlocked = true
+            filterChip = "Tersembunyi"
+            render()
+        }
+    }
+
+    private fun explainThenPin(message: String) {
+        AlertDialog.Builder(this)
+            .setTitle("Daftar tersembunyi")
+            .setMessage(message)
+            .setPositiveButton("Lanjut pakai PIN") { _, _ -> promptDeviceCredential() }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    /** Tahap 1: biometrik saja, tombol negatif beralih ke PIN. */
+    private fun promptBiometricFirst() {
         val prompt = BiometricPrompt.Builder(this)
             .setTitle("Daftar tersembunyi")
-            .setSubtitle("Verifikasi untuk melihat bekas download tersembunyi")
+            .setSubtitle("Sentuh sensor sidik jari untuk membuka")
+            .setNegativeButton("Pakai PIN", mainExecutor) { _, _ ->
+                promptDeviceCredential()
+            }
             .apply {
                 if (Build.VERSION.SDK_INT >= 30) {
                     setAllowedAuthenticators(
                         android.hardware.biometrics.BiometricManager.Authenticators
-                            .BIOMETRIC_WEAK or
+                            .BIOMETRIC_WEAK)
+                }
+            }
+            .build()
+        prompt.authenticate(CancellationSignal(), mainExecutor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(
+                    result: BiometricPrompt.AuthenticationResult?) {
+                    unlockHiddenAndRender()
+                }
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                    // 10=user canceled, 13=negative button (sudah ke PIN), 5=canceled
+                    if (errorCode == 7 || errorCode == 9) {
+                        // 7=lockout, 9=lockout permanen: tawarkan PIN.
+                        explainThenPin(
+                            "Sidik jari terkunci sementara karena terlalu " +
+                            "banyak percobaan gagal, jadi yang diminta " +
+                            "PIN/password kunci layar.")
+                    } else if (errorCode != 10 && errorCode != 13 && errorCode != 5) {
+                        toast("Verifikasi gagal: ${errString ?: "coba lagi"}")
+                    }
+                }
+            })
+    }
+
+    /** Tahap 2 (fallback): kredensial perangkat PIN/pola/password. */
+    private fun promptDeviceCredential() {
+        val prompt = BiometricPrompt.Builder(this)
+            .setTitle("Daftar tersembunyi")
+            .setSubtitle("Masukkan PIN/pola/password kunci layar")
+            .apply {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    setAllowedAuthenticators(
                         android.hardware.biometrics.BiometricManager.Authenticators
                             .DEVICE_CREDENTIAL)
                 } else {
@@ -985,12 +1102,9 @@ class MainActivity : Activity() {
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(
                     result: BiometricPrompt.AuthenticationResult?) {
-                    hiddenUnlocked = true
-                    filterChip = "Tersembunyi"
-                    render()
+                    unlockHiddenAndRender()
                 }
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
-                    // 10=user canceled, 13=negative button, 5=canceled
                     if (errorCode != 10 && errorCode != 13 && errorCode != 5) {
                         toast("Verifikasi gagal: ${errString ?: "coba lagi"}")
                     }
@@ -1172,7 +1286,7 @@ class MainActivity : Activity() {
 
     private fun settingsScreen(): View {
         val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        outer.addView(header("Pengaturan", "ApexDM v1.2.0"))
+        outer.addView(header("Pengaturan", "ApexDM v1.2.1"))
         val (scroll, column) = scrollColumn()
         outer.addView(scroll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -1379,7 +1493,11 @@ class MainActivity : Activity() {
 
         section("TENTANG")
         val aboutCard = card()
-        choiceRow(aboutCard, "Versi", "1.2.0") { }
+        choiceRow(aboutCard, "Versi", "1.2.1") { }
+        if (java.io.File(filesDir, "crash.txt").exists()) {
+            aboutCard.addView(Ui.divider(this, p))
+            choiceRow(aboutCard, "Log crash terakhir", "Lihat / salin") { showCrashLog() }
+        }
         aboutCard.addView(Ui.divider(this, p))
         choiceRow(aboutCard, "Cek update GitHub", "Periksa") { checkUpdate() }
         aboutCard.addView(Ui.divider(this, p))
@@ -1427,7 +1545,7 @@ class MainActivity : Activity() {
                     }
                     message = when {
                         tag.isNullOrBlank() -> "Tidak ada rilis ditemukan."
-                        tag.removePrefix("v") == "1.2.0" ->
+                        tag.removePrefix("v") == "1.2.1" ->
                             "Kamu sudah memakai versi terbaru ($tag)."
                         apkUrl != null -> "Update $tag tersedia. Unduh APK-nya sekarang?"
                         else -> "Rilis $tag ada, tapi tanpa file APK."
@@ -1441,7 +1559,7 @@ class MainActivity : Activity() {
                     .setTitle("Update ApexDM")
                     .setMessage(message)
                     .setNegativeButton("Tutup", null)
-                if (apkUrl != null && tag?.removePrefix("v") != "1.2.0") {
+                if (apkUrl != null && tag?.removePrefix("v") != "1.2.1") {
                     builder.setPositiveButton("Unduh update") { _, _ ->
                         manager.add(apkUrl!!, nameHint = "ApexDM-$tag.apk")
                         toast("Update masuk antrean. Selesai unduh, ketuk file untuk install.")
